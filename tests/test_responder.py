@@ -5,6 +5,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock, patch
 
 from voice_interject import responder, listener
+from voice_interject.activity import activity
 from voice_interject.command import ListenCommand, Session
 from voice_interject.transcriber import Utterance
 
@@ -12,12 +13,29 @@ from voice_interject.transcriber import Utterance
 class ReplyTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.lines = [Utterance(42, 100, "我剛剛又輸了")]
-        self.channel = Obj(guild=Obj(voice_client=None), members=[Obj(id=42, display_name="測試", bot=False)])
+        self.channel = Obj(guild=Obj(id=42, voice_client=None), members=[Obj(id=42, display_name="測試", bot=False)])
         self.vc = Mock(channel=self.channel, disconnect=AsyncMock(), _reader=None)
         self.channel.connect = AsyncMock(return_value=self.vc)
         self.vc.is_listening.return_value = False
         self.session = Session(self.channel, 3, {42}, reply=True)
         self.cmd = ListenCommand(api_key="openai", fish_key="fish")
+
+    async def test_admin_log_matches_chat_body_and_tts(self):
+        response = Mock()
+        response.json.return_value = {"choices": [{"message": {"content": json.dumps(
+            {"should_reply": True, "reply": "下次再來"})}}]}
+        with patch("voice_interject.transcriber.transcribe", return_value=(self.lines, 0)), \
+                patch.object(responder, "post", return_value=response) as post, \
+                patch.object(responder, "synthesize", return_value=b"mp3"), \
+                patch.object(responder, "decode", return_value=b"x" * 192000), \
+                patch.object(responder, "play"):
+            await self.cmd.transcript(self.session, {42: (b"wav", 1)}, self.vc)
+        rows = [r for r in activity.read(42, None)["rows"] if r["voice"]][-5:]
+        self.assertEqual([r["stage"] for r in rows], ["辨識", "Chat 輸入", "Chat 回覆", "TTS", "TTS"])
+        self.assertIn(self.lines[0].text, rows[0]["text"])
+        self.assertEqual(rows[1]["text"].split("\n", 1)[1], post.await_args.args[-1]["messages"][1]["content"])
+        self.assertIn("下次再來", rows[-1]["text"])
+        self.assertIn("1.00 秒", rows[-1]["text"])
 
     async def test_silence_skips_tts(self):
         with patch("voice_interject.transcriber.transcribe", return_value=(self.lines, 0)), \
@@ -92,4 +110,6 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(responder, "synthesize", side_effect=responder.ReplyError("Fish Audio 失敗")):
             result = await self.cmd.transcript(self.session, {42: (b"wav", 1)}, self.vc)
         self.assertEqual(result, "Fish Audio 失敗")
+        error = activity.read(42, None)["rows"][-1]
+        self.assertEqual((error["stage"], error["level"]), ("TTS", "ERROR"))
         self.vc.play.assert_not_called()

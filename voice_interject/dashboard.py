@@ -1,10 +1,12 @@
 import hmac
+import logging
 import time
 from dataclasses import asdict
 from pathlib import Path
 
 from quart import jsonify, render_template, request
 
+from .activity import activity
 from .command import humans
 from .scheduler import available_channels, permitted
 
@@ -26,10 +28,13 @@ class LocalStore:
 
 
 def mount(app, scheduler, *, token=None, local=False):
+    logging.getLogger().addHandler(activity)
+
     @app.get("/voice")
     async def voice_page():
         return await render_template("voice.html", local=local)
 
+    @app.get("/api/voice/logs")
     @app.route("/api/voice", methods=["GET", "PUT"])
     async def voice_api():
         if local:
@@ -53,6 +58,10 @@ def mount(app, scheduler, *, token=None, local=False):
         guild = guilds.get(gid)
         if not guild:
             return jsonify(error="找不到指定的伺服器。"), 404
+        if request.path == "/api/voice/logs":
+            response = jsonify(activity.read(guild.id, request.args.get("after")))
+            response.headers["Cache-Control"] = "no-store"
+            return response
         if request.method == "PUT":
             try:
                 await scheduler.save(guild, await request.get_json(silent=True))

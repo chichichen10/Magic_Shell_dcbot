@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>隨機插嘴 · 神奇海螺</title>
-  <link rel="stylesheet" href="/static/voice.css?v=2">
-  <script src="/static/voice.js?v=2" defer></script>
+  <link rel="stylesheet" href="/static/voice.css?v=3">
+  <script src="/static/voice.js?v=3" defer></script>
 </head>
 <body>
 <main>
@@ -22,7 +22,8 @@
   </form>
   {% endif %}
   <p role="status" id="message"></p>
-  <form id="settings" hidden>
+  <div id="workspace" hidden>
+  <form id="settings">
     <fieldset id="fields">
       <div class="row">
         <select id="guild" aria-label="伺服器"></select>
@@ -62,10 +63,24 @@
         <div id="channels"></div>
       </section>
       <aside>請先告知頻道成員並取得同意。啟用後不會逐次詢問，人聲片段和暱稱會送往 OpenAI，
-        回覆文字會送往 Fish Audio 合成，按使用量計費。本機不保留錄音。</aside>
+        回覆文字會送往 Fish Audio 合成，按使用量計費。管理員可查看最近 15 分鐘的辨識與回覆內容，不保留錄音。</aside>
       <footer class="row"><span id="summary"></span><button id="save">儲存設定</button></footer>
     </fieldset>
   </form>
+  <section class="card console" aria-label="即時日誌">
+    <div class="row"><strong>即時日誌</strong><small id="sync">連線中</small></div>
+    <div class="row tools">
+      <select id="filter" aria-label="篩選日誌">
+        <option value="all">全部紀錄</option>
+        <option value="voice">辨識、Chat 與 TTS</option>
+        <option value="errors">警告與錯誤</option>
+      </select>
+      <label><input type="checkbox" id="follow" checked>跟隨最新</label>
+    </div>
+    <div id="log" tabindex="0" aria-label="日誌內容"></div>
+    <small>台灣時間 · 每 2 秒更新 · 最多 200 筆<br>系統日誌涵蓋整台 Bot，對話僅顯示所選伺服器。</small>
+  </section>
+  </div>
 </main>
 </body>
 </html>

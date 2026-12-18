@@ -8,6 +8,7 @@ import discord
 import httpx
 
 from fish import TTS_URL, tts_payload
+from .activity import activity
 
 log = logging.getLogger(__name__)
 DEFAULT_CHAT = "gpt-5.6-luna"
@@ -21,6 +22,7 @@ PERSONA = """你是神奇海螺，偶爾加入台灣朋友的遊戲語音。聽�
 
 class ReplyError(Exception):
     """Message safe for the test channel."""
+    stage = "Chat 回覆"
 
 
 async def post(client, service, url, key, payload):
@@ -34,12 +36,15 @@ async def post(client, service, url, key, payload):
         raise ReplyError(f"{service} 連線失敗或逾時。") from None
 
 
-async def generate(client, key, model, lines, names):
+async def generate(client, key, model, lines, names, *, guild=None):
     dialogue = [{"name": names.get(u.user_id, "玩家"), "text": u.text} for u in lines]
+    content = json.dumps(dialogue, ensure_ascii=False)
+    if guild is not None:
+        activity.add(guild, "Chat 輸入", f"{model}\n{content}")
     response = await post(client, "OpenAI", "https://api.openai.com/v1/chat/completions", key, {
         "model": model,
         "messages": [{"role": "system", "content": PERSONA},
-                     {"role": "user", "content": json.dumps(dialogue, ensure_ascii=False)}],
+                     {"role": "user", "content": content}],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
         "max_completion_tokens": 150,
@@ -110,14 +115,22 @@ async def play(vc, pcm):
 
 async def respond(vc, channel, lines, *, key, model, fish_key, reference):
     names = {m.id: m.display_name for m in channel.members if not m.bot}
+    gid = channel.guild.id
     async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
-        reply = await generate(client, key, model, lines, names)
+        reply = await generate(client, key, model, lines, names, guild=gid)
+        activity.add(gid, "Chat 回覆", reply or "保持沉默，略過 TTS。")
         if not reply:
             return "海螺這次決定保持沉默。"
-        mp3 = await synthesize(client, fish_key, reference, reply)
-    pcm = await decode(mp3)
-    if not vc.is_connected() or vc.channel != channel or vc.is_listening():
-        raise ReplyError("語音連線已變動，跳過播放。")
-    await play(vc, pcm)
+        try:
+            mp3 = await synthesize(client, fish_key, reference, reply)
+            activity.add(gid, "TTS", f"Fish Audio 合成成功 · {len(mp3):,} bytes　{reply}")
+            pcm = await decode(mp3)
+            if not vc.is_connected() or vc.channel != channel or vc.is_listening():
+                raise ReplyError("語音連線已變動，跳過播放。")
+            await play(vc, pcm)
+        except ReplyError as exc:
+            exc.stage = "TTS"
+            raise
+    activity.add(gid, "TTS", f"播放完成 · {len(pcm) / 192000:.2f} 秒　{reply}")
     log.info("Voice reply playback complete (%d characters)", len(reply))
     return "海螺已回話並離開。"

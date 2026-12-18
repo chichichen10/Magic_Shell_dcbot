@@ -45,6 +45,7 @@ function count() {
   el("count").textContent = "已選 " + selected().length + " 個";
 }
 function render(data) {
+  const changed = guild !== data.guild;
   guild = data.guild;
   el("guild").replaceChildren(...data.guilds.map(g => new Option(g.name, g.id)));
   el("guild").value = guild;
@@ -72,7 +73,13 @@ function render(data) {
   count();
   dirty = false;
   el("summary").textContent = cfg.enabled ? "已套用排程" : "不會自動加入頻道";
-  el("settings").hidden = false;
+  el("workspace").hidden = false;
+  if (changed) {
+    el("log").replaceChildren();
+    el("sync").textContent = "連線中";
+    el("follow").checked = true;
+    syncLogs();
+  }
   if (el("unlock")) el("unlock").hidden = true;
 }
 async function load(id, changes, silent = false) {
@@ -137,6 +144,59 @@ el("settings").onsubmit = event => {
   if (min_seconds > max_seconds) return message("最短間隔不得大於最長間隔。", true);
   load(guild, {enabled, channels, minimum: el("minimum").valueAsNumber, min_seconds, max_seconds});
 };
+const feed = el("log");
+function filterLogs() {
+  const mode = el("filter").value;
+  for (const row of feed.children) {
+    row.hidden = mode !== "all" && !row.classList.contains(mode === "errors" ? "alert" : "voice");
+  }
+  if (el("follow").checked) feed.scrollTop = feed.scrollHeight;
+}
+el("filter").onchange = el("follow").onchange = filterLogs;
+feed.onscroll = () => {
+  if (feed.scrollHeight - feed.clientHeight - feed.scrollTop > 24) el("follow").checked = false;
+};
+let fetching = false;
+async function syncLogs() {
+  if (!guild || fetching || document.hidden) return;
+  fetching = true;
+  const current = guild;
+  const params = new URLSearchParams({guild, after: feed.lastElementChild?.dataset.id || ""});
+  const headers = {"X-Voice-Dashboard": "1"};
+  if (password) headers.Authorization = "Bearer " + password;
+  try {
+    const res = await fetch("/api/voice/logs?" + params, {
+      headers, cache: "no-store", signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    if (current !== guild) return;
+    if (data.reset) feed.replaceChildren();
+    const ids = new Set(data.ids);
+    for (const item of [...feed.children]) {
+      if (!ids.has(item.dataset.id)) item.remove();
+    }
+    for (const entry of data.rows) {
+      const item = document.createElement("article");
+      item.dataset.id = entry.id;
+      item.classList.toggle("voice", entry.voice);
+      item.classList.toggle("alert", ["WARNING", "ERROR", "CRITICAL"].includes(entry.level));
+      const heading = document.createElement("b");
+      heading.textContent = [taipei.format(entry.at), entry.stage, entry.level].join(" · ");
+      item.append(heading, entry.text);
+      feed.append(item);
+    }
+    filterLogs();
+    el("sync").textContent = "已同步 " + taipei.format(Date.now()).slice(-8);
+  } catch {
+    if (current === guild) el("sync").textContent = "連線中斷，重試中";
+  } finally {
+    fetching = false;
+    if (current !== guild) syncLogs();
+  }
+}
+setInterval(syncLogs, 2000);
+document.addEventListener("visibilitychange", syncLogs);
 el("refresh").onclick = () => refresh(guild);
 el("guild").onchange = event => refresh(event.target.value);
 if (el("unlock")) {

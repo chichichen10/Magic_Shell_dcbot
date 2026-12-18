@@ -41,13 +41,6 @@ class Dashboard:
                 target.removeHandler(default_handler)
         setup_logging(root=True)
 
-    def _latest_log(self) -> list[str]:
-        log_root = self.root / "log"
-        candidates = sorted(log_root.glob("*/*/*.log"), reverse=True)
-        if not candidates:
-            return []
-        return candidates[0].read_text(encoding="utf-8").splitlines()
-
     async def home(self):
         dashboard_logger = logging.getLogger("dashboard")
         if request.method == "POST":
@@ -72,7 +65,6 @@ class Dashboard:
             "index.html",
             online=online,
             bot_name=self.repository.get_bot_name(),
-            log_messages=[line.split() for line in self._latest_log()],
             price=f"{(tokens * 0.002 / 1000):.5f}",
             online_text="Online" if online else "Offline",
             online_class="is-success" if online else "is-danger",

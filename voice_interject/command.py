@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 import discord
 
+from .activity import activity
+
 log = logging.getLogger(__name__)
 
 
@@ -140,6 +142,8 @@ class ListenCommand:
         elif session.stt:
             storage = ("本機不存檔，偵測到的人聲片段會送到 OpenAI 付費轉錄，"
                        "逐字稿會貼在此文字頻道，取消無法撤回已送出的片段")
+        if session.reply or session.stt:
+            storage += "。管理員可在儀表板查看最近 15 分鐘的辨識及回覆內容"
         await text.send(
             f"{channel.mention} 語音接收測試會分人錄製 8 秒，{storage}。"
             "請全員（含發起人）在 60 秒內於此輸入 "
@@ -206,8 +210,11 @@ class ListenCommand:
                 raise
             return "轉錄已取消。"
         except asyncio.TimeoutError:
+            activity.add(session.channel.guild.id, "處理", "語音處理逾時，已中止。", "WARNING")
             return "語音處理逾時，已中止。"
         except (TranscriptionError, ReplyError) as exc:
+            stage = exc.stage if isinstance(exc, ReplyError) else "辨識"
+            activity.add(session.channel.guild.id, stage, str(exc), "ERROR")
             return str(exc)
         finally:
             tracks.clear()
@@ -223,7 +230,14 @@ class ListenCommand:
         tracks.clear()
         if session.stopped.is_set():
             return "轉錄已取消。"
+        gid = session.channel.guild.id
+        names = {m.id: getattr(m, "display_name", "玩家") for m in session.channel.members if not m.bot}
+        for line in lines:
+            activity.add(gid, "辨識", f"{line.start_ms / 1000:.2f}s · {names.get(line.user_id, '玩家')}　{line.text}")
+        if failed:
+            activity.add(gid, "辨識", f"{failed} 個片段轉錄失敗", "WARNING")
         if not lines:
+            activity.add(gid, "辨識", "沒有辨識出清楚的人聲。")
             return "沒有辨識出清楚的人聲。"
         if session.reply:
             if failed:

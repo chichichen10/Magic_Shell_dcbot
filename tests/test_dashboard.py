@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from quart import Quart
 
+from voice_interject.activity import activity
 from voice_interject.command import ListenCommand, Session
 from voice_interject.dashboard import LocalStore, mount
 from voice_interject.scheduler import Scheduler
@@ -46,6 +47,26 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["channels"][0]["people"], 1)
         self.assertEqual(len(data["channels"]), 1)
         self.assertEqual(data["channels"][0]["id"], "987654321012345678")
+
+    async def test_private_live_feed_and_cursor(self):
+        path = "/api/voice/logs?guild=101"
+        activity.add(101, "辨識", "測試語音甲")
+        activity.add(102, "辨識", "測試語音乙")
+        self.assertEqual((await self.web.get(path)).status_code, 401)
+        res = await self.web.get(path, headers=self.auth)
+        self.assertEqual(res.headers["Cache-Control"], "no-store")
+        first = await res.get_json()
+        self.assertEqual(first["rows"][-1]["text"], "測試語音甲")
+        self.assertNotIn("測試語音乙", str(first))
+        activity.add(101, "TTS", "播放完成")
+        url = path + "&after=" + first["ids"][-1]
+        delta = await (await self.web.get(url, headers=self.auth)).get_json()
+        self.assertFalse(delta["reset"])
+        self.assertEqual([r["text"] for r in delta["rows"]], ["播放完成"])
+        activity.expire(first["ids"][-1])
+        fresh = await (await self.web.get(url, headers=self.auth)).get_json()
+        self.assertTrue(fresh["reset"])
+        self.assertNotIn("測試語音甲", str(fresh))
 
     async def test_save_persists_and_isolated(self):
         res = await self.web.put("/api/voice?guild=101", headers=self.auth, json=self.config)
