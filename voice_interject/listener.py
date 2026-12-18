@@ -13,10 +13,43 @@ from discord.ext.voice_recv.gateway import hook
 
 from .connection import DaveState
 
+RETRY_DELAY = 2
+
 
 class ReceiveClient(voice_recv.VoiceRecvClient):
     def create_connection_state(self):
         return DaveState(self, hook=hook)
+
+    async def disconnect(self, *, force=False):
+        # discord.py 2.7 removes the client on handshake timeout, then
+        # VoiceChannel.connect calls disconnect again and waits for a second ACK.
+        if self.guild.voice_client is self:
+            await super().disconnect(force=force)
+
+
+class JoinUnavailable(Exception):
+    pass
+
+
+async def join_voice(channel, stopped):
+    for attempt in (1, 2):
+        if stopped.is_set():
+            return None
+        if channel.guild.voice_client is not None:
+            raise JoinUnavailable("目前有其他語音任務，已取消連線。")
+        try:
+            return await channel.connect(cls=ReceiveClient, self_deaf=False,
+                                         timeout=15, reconnect=False)
+        except asyncio.TimeoutError as exc:
+            logging.getLogger(__name__).warning(
+                "Voice handshake timed out (attempt %d/2, guild %s)", attempt, channel.guild.id)
+            if attempt == 2:
+                raise JoinUnavailable("Discord 語音連線兩次逾時，已跳過本輪。") from exc
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=RETRY_DELAY)
+            except asyncio.TimeoutError:
+                continue
+            return None
 
 
 SECONDS = 8
@@ -97,8 +130,9 @@ async def capture(channel, speakers, stopped, *, ready=None, on_captured=None):
     discord.opus.Decoder()  # Fail before connecting if libopus is unavailable.
     if not voice_recv_dave.install():
         raise RuntimeError("DAVE receive support unavailable")
-    vc = await channel.connect(cls=ReceiveClient, self_deaf=False,
-                               timeout=10, reconnect=False)
+    vc = await join_voice(channel, stopped)
+    if vc is None:
+        return {}
     try:
         await wait_for_dave(vc, stopped)
         if ready and not stopped.is_set() and vc.channel == channel:

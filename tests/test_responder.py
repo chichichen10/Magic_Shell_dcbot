@@ -12,7 +12,7 @@ from voice_interject.transcriber import Utterance
 class ReplyTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.lines = [Utterance(42, 100, "我剛剛又輸了")]
-        self.channel = Obj(members=[Obj(id=42, display_name="測試", bot=False)])
+        self.channel = Obj(guild=Obj(voice_client=None), members=[Obj(id=42, display_name="測試", bot=False)])
         self.vc = Mock(channel=self.channel, disconnect=AsyncMock(), _reader=None)
         self.channel.connect = AsyncMock(return_value=self.vc)
         self.vc.is_listening.return_value = False

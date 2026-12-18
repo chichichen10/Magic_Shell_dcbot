@@ -99,6 +99,36 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.command.sessions[42].ready.is_set())
         return task
 
+    async def test_timeout_then_reconnect(self):
+        vc = Mock()
+        self.channel.connect = AsyncMock(side_effect=[asyncio.TimeoutError, vc])
+        with patch.object(listener, "RETRY_DELAY", 0):
+            self.assertIs(await listener.join_voice(self.channel, asyncio.Event()), vc)
+        self.assertEqual(self.channel.connect.await_count, 2)
+
+    async def test_join_timeout_releases_automatic_session(self):
+        command = ListenCommand(api_key="test", fish_key="test")
+        self.channel.connect = AsyncMock(side_effect=asyncio.TimeoutError)
+        with patch.object(listener, "RETRY_DELAY", 0), patch.object(command, "transcript") as transcript:
+            result = await command.automatic_reply(self.channel, 1)
+        self.assertIn("兩次逾時", result)
+        self.assertEqual(self.channel.connect.await_count, 2)
+        self.assertFalse(command.sessions)
+        transcript.assert_not_called()
+
+    async def test_stop_during_retry_delay(self):
+        stopped = asyncio.Event()
+        self.channel.connect = AsyncMock(side_effect=asyncio.TimeoutError)
+        asyncio.get_running_loop().call_soon(stopped.set)
+        self.assertIsNone(await listener.join_voice(self.channel, stopped))
+        self.channel.connect.assert_awaited_once()
+
+    async def test_skip_duplicate_disconnect_after_cleanup(self):
+        old = Obj(guild=self.guild)
+        with patch.object(discord.VoiceClient, "disconnect") as disconnect:
+            await listener.ReceiveClient.disconnect(old, force=True)
+            disconnect.assert_not_called()
+
     async def test_stop_before_consent(self):
         task = await self.start()
         await self.send("!listen stop", 1)

@@ -157,7 +157,7 @@ class ListenCommand:
     async def record(self, session, text=None):
         channel = session.channel
         # Keep playback and chat usable even if the optional receiver fails to load.
-        from .listener import capture
+        from .listener import JoinUnavailable, capture
         if channel.guild.voice_client:
             return "目前有語音任務，測試已取消。"
         session.active = True
@@ -171,11 +171,15 @@ class ListenCommand:
             result = await self.transcript(session, tracks, vc)
 
         options = {"on_captured": on_captured} if session.reply else {}
-        tracks = await asyncio.wait_for(
-            capture(channel, session.speakers, session.stopped, ready=ready if text else None, **options),
-            75 if session.reply else 40)
-        session.active = False
-        session.released.set()
+        try:
+            tracks = await asyncio.wait_for(
+                capture(channel, session.speakers, session.stopped, ready=ready if text else None, **options),
+                100 if session.reply else 65)
+        except JoinUnavailable as exc:
+            return str(exc)
+        finally:
+            session.active = False
+            session.released.set()
         if session.stopped.is_set():
             return "測試已中止，音訊已捨棄。"
         if result is not None:
