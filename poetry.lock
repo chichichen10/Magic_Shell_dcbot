@@ -2462,8 +2462,9 @@ description = "Drop-in DAVE (end-to-end encrypted voice) receive support and sta
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
-files = []
-develop = false
+files = [
+    {file = "bd6e5e956d0ce626e6f7da234890891cba3e9b87.zip", hash = "sha256:6c4e2a7ad92d16d43cc72f5bb6adeb2379819163e5811682d67e14d9187a6dbf"},
+]
 
 [package.dependencies]
 davey = ">=0.2.0"
@@ -2471,10 +2472,8 @@ discord-ext-voice-recv = ">=0.5.2a179"
 "discord.py" = {version = ">=2.7", extras = ["voice"]}
 
 [package.source]
-type = "git"
-url = "https://github.com/omarthailand2231/voice-recv-dave.git"
-reference = "bd6e5e956d0ce626e6f7da234890891cba3e9b87"
-resolved_reference = "bd6e5e956d0ce626e6f7da234890891cba3e9b87"
+type = "url"
+url = "https://github.com/omarthailand2231/voice-recv-dave/archive/bd6e5e956d0ce626e6f7da234890891cba3e9b87.zip"
 
 [[package]]
 name = "webencodings"
@@ -2759,4 +2758,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.10.11"
-content-hash = "b7e9817d8f09ea3faaa31a6b2d7cd729ba969b4102a47d77929943a03ab31569"
+content-hash = "5baa56498faaede121fe974b37d025c7a76e084d425d713f19d62f339da99027"
