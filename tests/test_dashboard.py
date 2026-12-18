@@ -1,0 +1,147 @@
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace as Obj
+from unittest.mock import AsyncMock, Mock, patch
+
+from quart import Quart
+
+from voice_interject.command import ListenCommand, Session
+from voice_interject.dashboard import LocalStore, mount
+from voice_interject.scheduler import Scheduler
+
+
+class DashboardTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = LocalStore(tmp.name)
+        self.guild = Obj(id=101, name="測試", voice_client=None, unavailable=False,
+                         afk_channel=None, me=Mock())
+        self.other = Obj(id=102, name="另一個", voice_client=None, unavailable=False,
+                         afk_channel=None, me=Mock(), voice_channels=[])
+        self.client = Obj(guilds=[self.guild, self.other], is_ready=lambda: True)
+        people = [Obj(id=1, bot=False), Obj(id=2, bot=True)]
+        self.channel = Obj(id=987654321012345678, name="測試區", members=people, category=None,
+                           guild=self.guild, permissions_for=Mock(return_value=Obj(
+                               connect=True, view_channel=True, speak=True)))
+        self.guild.voice_channels = [self.channel, Obj(id=88, name="垃圾車")]
+        self.command = ListenCommand(api_key="test", fish_key="test")
+        self.scheduler = Scheduler(self.client, self.command, self.store)
+        self.config = dict(enabled=True, minimum=1, channels=[str(self.channel.id)],
+                           min_seconds=180, max_seconds=420)
+        app = Quart("test_voice")
+        mount(app, self.scheduler, token="test")
+        self.web = app.test_client()
+        self.auth = {"Authorization": "Bearer test"}
+
+    async def test_password_and_default_off(self):
+        self.assertEqual((await self.web.get("/voice")).status_code, 200)
+        self.assertEqual((await self.web.get("/api/voice")).status_code, 401)
+        self.assertEqual((await self.web.put("/api/voice?guild=101", json=self.config)).status_code, 401)
+        data = await (await self.web.get("/api/voice", headers=self.auth)).get_json()
+        self.assertEqual(data["settings"], dict(enabled=False, channels=[], minimum=2,
+                                                min_seconds=180, max_seconds=420))
+        self.assertIsNone(data["next_at"])
+        self.assertEqual(data["channels"][0]["people"], 1)
+        self.assertEqual(len(data["channels"]), 1)
+        self.assertEqual(data["channels"][0]["id"], "987654321012345678")
+
+    async def test_save_persists_and_isolated(self):
+        res = await self.web.put("/api/voice?guild=101", headers=self.auth, json=self.config)
+        self.assertEqual(res.status_code, 200)
+        data = await res.get_json()
+        self.assertEqual(data["settings"], self.config)
+        self.assertTrue(179 <= data["next_in"] <= 420)
+        restarted = Scheduler(self.client, self.command, self.store)
+        self.assertEqual((await restarted.load(self.guild)).minimum, 1)
+        self.assertFalse((await restarted.load(self.other)).enabled)
+
+    async def test_invalid_config(self):
+        for invalid in [dict(minimum=0), dict(minimum=True), dict(minimum=1.5),
+                        dict(min_seconds=0), dict(min_seconds=421), dict(max_seconds=86401),
+                        dict(min_seconds=True), dict(min_seconds=1.5),
+                        dict(channels=[]), dict(channels=["88"]), dict(channels=["123"])]:
+            result = await self.web.put("/api/voice?guild=101", headers=self.auth,
+                                        json=self.config | invalid)
+            self.assertEqual(result.status_code, 400)
+        result = await self.web.put("/api/voice?guild=102", headers=self.auth, json=self.config)
+        self.assertEqual(result.status_code, 400)
+
+    async def test_fixed_interval_and_live_status(self):
+        cfg = self.config | dict(min_seconds=45, max_seconds=45)
+        start = time.time()
+        res = await self.web.put("/api/voice?guild=101", headers=self.auth, json=cfg)
+        data = await res.get_json()
+        self.assertAlmostEqual(data["next_at"] / 1000, start + 45, delta=1)
+        again = await (await self.web.get("/api/voice", headers=self.auth)).get_json()
+        self.assertAlmostEqual(data["next_at"], again["next_at"], delta=2)
+        self.command.sessions[101] = Session(self.channel, 1, {1}, automatic=True)
+        active = await (await self.web.get("/api/voice", headers=self.auth)).get_json()
+        self.assertTrue(active["running"])
+        self.assertIsNone(active["next_at"])
+        restarted = Scheduler(self.client, self.command, self.store)
+        self.assertEqual((await restarted.load(self.guild)).max_seconds, 45)
+
+    async def test_existing_config_and_random_interval(self):
+        self.store["voice_auto_101"] = '{"enabled":true,"minimum":1,"channels":["42"]}'
+        cfg = await self.scheduler.load(self.guild)
+        self.assertEqual((cfg.min_seconds, cfg.max_seconds, cfg.channels), (180, 420, ("42",)))
+        with patch("voice_interject.scheduler.random.randint", return_value=70) as choose:
+            await self.scheduler.save(self.guild, self.config | dict(min_seconds=40, max_seconds=90))
+            choose.assert_called_once_with(40, 90)
+        self.assertAlmostEqual(self.scheduler.deadlines[101] - time.monotonic(), 70, delta=1)
+
+    async def test_scheduler_skips_until_due_and_eligible(self):
+        auto = self.command.automatic_reply = AsyncMock(return_value="完成")
+        await self.scheduler.save(self.guild, self.config | dict(minimum=2))
+        self.scheduler.deadlines[101] = 0
+        await self.scheduler.tick(self.guild)
+        auto.assert_not_called()
+        await self.scheduler.save(self.guild, self.config)
+        await self.scheduler.tick(self.guild)
+        auto.assert_not_called()
+        self.scheduler.deadlines[101] = 0
+        await self.scheduler.tick(self.guild)
+        auto.assert_awaited_once_with(self.channel, 1)
+        self.assertGreater(self.scheduler.deadlines[101], 0)
+
+    async def test_eligibility_is_live(self):
+        await self.scheduler.save(self.guild, self.config)
+        cfg = await self.scheduler.load(self.guild)
+        self.assertEqual(self.scheduler.eligible(self.guild, cfg), [self.channel])
+        self.guild.voice_client = Mock()
+        self.assertFalse(self.scheduler.eligible(self.guild, cfg))
+        self.guild.voice_client = None
+        self.channel.permissions_for.return_value.speak = False
+        self.assertFalse(self.scheduler.eligible(self.guild, cfg))
+        self.channel.permissions_for.return_value.speak = True
+        self.channel.id = 555
+        self.assertFalse(self.scheduler.eligible(self.guild, cfg))
+
+    async def test_disable_stops_only_automatic(self):
+        for automatic in [True, False]:
+            session = Session(self.channel, 10, {1}, automatic=automatic)
+            self.command.sessions[101] = session
+            await self.scheduler.save(self.guild, self.config | dict(enabled=False))
+            self.assertEqual(session.stopped.is_set(), automatic)
+            self.assertNotIn(101, self.scheduler.deadlines)
+
+    async def test_automatic_uses_reply_flow_without_manual_prompt(self):
+        async def capture(channel, speakers, stopped, *, ready, on_captured):
+            self.assertIsNone(ready)
+            self.assertEqual(speakers, {1})
+            self.assertTrue(self.command.busy(self.guild))
+            self.assertTrue(self.command.sessions[101].automatic)
+            tracks = {1: (b"wav", 1.0)}
+            await on_captured(Mock(), tracks)
+            return tracks
+
+        with patch("voice_interject.listener.capture", capture), \
+                patch.object(self.command, "transcript", return_value="播放完成") as transcript:
+            await self.scheduler.save(self.guild, self.config)
+            self.scheduler.deadlines[101] = 0
+            await self.scheduler.tick(self.guild)
+        transcript.assert_awaited_once()
+        self.assertFalse(self.command.sessions)
+        self.assertEqual(self.scheduler.results[101], "播放完成")

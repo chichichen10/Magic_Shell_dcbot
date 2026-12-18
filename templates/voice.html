@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>隨機插嘴 · 神奇海螺</title>
+  <link rel="stylesheet" href="/static/voice.css?v=2">
+  <script src="/static/voice.js?v=2" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><small>神奇海螺　/　{% if local %}本機測試{% else %}<a href="/">Dashboard</a>{% endif %}</small>
+      <h1>隨機插嘴</h1></div>
+    <span id="status">尚未載入</span>
+  </header>
+  {% if not local %}
+  <form id="unlock" class="card">
+    <label for="password">管理密碼</label>
+    <div class="row"><input required type="password" id="password" autocomplete="current-password">
+      <button>進入設定</button></div>
+  </form>
+  {% endif %}
+  <p role="status" id="message"></p>
+  <form id="settings" hidden>
+    <fieldset id="fields">
+      <div class="row">
+        <select id="guild" aria-label="伺服器"></select>
+        <button class="secondary" type="button" id="refresh">重新整理</button>
+      </div>
+      <section class="card schedule">
+        <div class="row">
+          <div><small>下次預計進入（台灣時間）</small><strong id="nextTime">尚未排程</strong></div>
+          <div><small>倒數</small><strong id="countdown">--:--</strong></div>
+        </div>
+        <p id="lastRun"></p>
+      </section>
+      <section class="card">
+        <label class="row"><strong>啟用自動插嘴</strong>
+          <input id="enabled" type="checkbox" role="switch"></label>
+        <p>到點後隨機挑一個符合條件的頻道，聽 8 秒。人數不足或語音忙碌時跳過本輪。</p>
+        <hr>
+        <div class="row">
+          <strong>進入間隔</strong>
+          <select id="unit" aria-label="間隔單位"><option value="60">分鐘</option><option value="1">秒</option></select>
+        </div>
+        <div class="interval">
+          <label>最短<input type="number" id="low" required min="1" step="1"></label>
+          <label>最長<input type="number" id="high" required min="1" step="1"></label>
+        </div>
+        <p>填相同數字可固定間隔，填不同數字則隨機。儲存或本輪結束後重新計時。</p>
+        <hr>
+        <div class="row">
+          <label for="minimum"><strong>最低真人數</strong></label>
+          <div><input id="minimum" type="number" min="1" step="1" required> 人</div>
+        </div>
+        <p>每個頻道分開計算，不含機器人。設為 1 就能單人測試。</p>
+      </section>
+      <section class="card">
+        <div class="row"><strong>允許進入的語音頻道</strong><small id="count"></small></div>
+        <p>只會進入勾選的頻道。人數以最近一次重新整理為準。</p>
+        <div id="channels"></div>
+      </section>
+      <aside>請先告知頻道成員並取得同意。啟用後不會逐次詢問，人聲片段和暱稱會送往 OpenAI，
+        回覆文字會送往 Fish Audio 合成，按使用量計費。本機不保留錄音。</aside>
+      <footer class="row"><span id="summary"></span><button id="save">儲存設定</button></footer>
+    </fieldset>
+  </form>
+</main>
+</body>
+</html>

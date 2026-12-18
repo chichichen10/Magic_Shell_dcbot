@@ -1,7 +1,24 @@
-import httpx
-from logger import logger
+import logging
 
-log = logger()
+import httpx
+
+from config import Settings
+
+DEFAULT_REFERENCE_ID = Settings.fish_reference_id
+TTS_URL = "https://api.fish.audio/v1/tts"
+log = logging.getLogger("bot")
+
+
+def tts_payload(text, reference_id, format="mp3", mp3_bitrate=128, latency="normal"):
+    return {
+        "text": text,
+        "reference_id": reference_id,
+        "chunk_length": 200,
+        "normalize": True,
+        "format": format,
+        "mp3_bitrate": mp3_bitrate,
+        "latency": latency,
+    }
 
 
 def tts(
@@ -25,15 +42,7 @@ def tts(
     - mp3_bitrate (int, 選填): MP3 比特率，預設 128，可選 64, 128, 192
     - latency (str, 選填): 延遲模式，預設 "normal"，可選 "normal" 或 "balanced"
     """
-    request_data = {
-        "text": text,
-        "reference_id": reference_id,
-        "chunk_length": 200,
-        "normalize": True,
-        "format": format,
-        "mp3_bitrate": mp3_bitrate,
-        "latency": latency,
-    }
+    request_data = tts_payload(text, reference_id, format, mp3_bitrate, latency)
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -42,7 +51,7 @@ def tts(
 
     with httpx.Client() as client, open(filename, "wb") as f:
         response = client.post(
-            "https://api.fish.audio/v1/tts",
+            TTS_URL,
             headers=headers,
             json=request_data,
             timeout=None,
@@ -52,4 +61,4 @@ def tts(
             f.write(response.content)
             log.info(f"TTS 生成完成，已儲存至 {filename}")
         else:
-            log.warn(f"請求失敗: {response.status_code}, 錯誤訊息: {response.text}")
+            log.warning("Fish Audio 請求失敗 HTTP %s", response.status_code)

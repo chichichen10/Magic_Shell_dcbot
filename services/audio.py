@@ -5,6 +5,8 @@ import os
 import discord
 import youtube_dl
 
+from voice_interject.connection import PlaybackClient
+
 
 FFMPEG_OPTIONS = {
     "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
@@ -25,6 +27,9 @@ class AudioPlayer:
         self.is_playing = False
         self.is_paused = False
 
+    def busy(self) -> bool:
+        return self.is_playing or bool(self._queue)
+
     def add(self, filename, voice_channel) -> None:
         self._queue.append(QueuedAudio(str(filename), voice_channel))
 
@@ -42,7 +47,7 @@ class AudioPlayer:
 
         voice_channel = self._queue[0].voice_channel
         try:
-            voice_client = await voice_channel.connect()
+            voice_client = await voice_channel.connect(cls=PlaybackClient)
         except discord.errors.ConnectionClosed as error:
             print(f"Voice connect rejected (code {error.code}), clearing queue")
             self._queue.clear()
@@ -81,7 +86,7 @@ class AudioPlayer:
 
     async def play_music(self, url, voice_channel) -> None:
         try:
-            voice_client = await voice_channel.connect()
+            voice_client = await voice_channel.connect(cls=PlaybackClient)
         except discord.ClientException:
             return
 

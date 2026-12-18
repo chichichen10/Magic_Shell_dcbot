@@ -1,0 +1,137 @@
+import asyncio
+import io
+import logging
+import os
+import threading
+import time
+import wave
+
+import discord
+import voice_recv_dave
+from discord.ext import voice_recv
+from discord.ext.voice_recv.gateway import hook
+
+from .connection import DaveState
+
+
+class ReceiveClient(voice_recv.VoiceRecvClient):
+    def create_connection_state(self):
+        return DaveState(self, hook=hook)
+
+
+SECONDS = 8
+FRAME_SIZE = discord.opus.Decoder.FRAME_SIZE  # 20 ms, 48 kHz stereo s16
+SLOTS = SECONDS * 50
+SILENCE = bytes(FRAME_SIZE)
+
+
+class SpeakerSink(voice_recv.AudioSink):
+    """Bounded per-user tracks on a shared clock. write runs on a reader thread."""
+
+    def __init__(self, speakers):
+        super().__init__()
+        self.speakers = frozenset(speakers)
+        self.lock = threading.Lock()
+        self.closed = False
+        self.frames = {}
+        self.started = time.monotonic()
+
+    def wants_opus(self):
+        return False
+
+    def write(self, user, data):
+        if user is None or user.id not in self.speakers or user.bot:
+            return
+        if not data.pcm or len(data.pcm) != FRAME_SIZE or data.pcm == SILENCE:
+            return
+        with self.lock:
+            elapsed = time.monotonic() - self.started
+            if self.closed or elapsed >= SECONDS:
+                return
+            track = self.frames.setdefault(user.id, {})
+            slot = int(elapsed * 50)
+            # A jitter buffer can deliver several consecutive packets at once.
+            if track:
+                slot = max(slot, next(reversed(track)) + 1)
+            if slot < SLOTS:
+                track[slot] = data.pcm
+
+    def cleanup(self):
+        with self.lock:
+            self.closed = True
+
+    def discard(self):
+        self.cleanup()
+        self.frames.clear()
+
+    def finish(self):
+        self.cleanup()
+        tracks = {}
+        for uid, frames in self.frames.items():
+            if not frames:
+                continue
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wav:
+                wav.setparams((2, 2, 48000, 0, "NONE", ""))
+                wav.writeframes(b"".join(frames.get(i, SILENCE) for i in range(SLOTS)))
+            tracks[uid] = (buf.getvalue(), len(frames) / 50)
+        self.frames.clear()
+        return tracks
+
+
+async def wait_for_dave(vc, stopped):
+    # Voice handshake completion can precede the MLS welcome by several seconds.
+    start = time.monotonic()
+    while not vc._connection.can_encrypt:
+        if stopped.is_set():
+            return
+        if time.monotonic() - start >= 12:
+            raise TimeoutError("DAVE session not ready after 12 seconds")
+        await asyncio.sleep(0.05)
+    logging.getLogger(__name__).info("DAVE ready after %.2fs", time.monotonic() - start)
+
+
+async def capture(channel, speakers, stopped, *, ready=None, on_captured=None):
+    if not discord.opus.is_loaded() and os.getenv("OPUS_PATH"):
+        discord.opus.load_opus(os.path.join(os.environ["OPUS_PATH"], "libopus.so"))
+    discord.opus.Decoder()  # Fail before connecting if libopus is unavailable.
+    if not voice_recv_dave.install():
+        raise RuntimeError("DAVE receive support unavailable")
+    vc = await channel.connect(cls=ReceiveClient, self_deaf=False,
+                               timeout=10, reconnect=False)
+    try:
+        await wait_for_dave(vc, stopped)
+        if ready and not stopped.is_set() and vc.channel == channel:
+            await ready()
+        if stopped.is_set() or vc.channel != channel:
+            return {}
+        sink = SpeakerSink(speakers)
+        errors = voice_recv_dave.summary()["undecodable"]
+        try:
+            await voice_recv_dave.listen(vc, sink)
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=SECONDS)
+            except asyncio.TimeoutError:
+                if not vc.is_connected() or not vc.is_listening() or vc.channel != channel:
+                    raise RuntimeError("Voice reader disconnected")
+                tracks = sink.finish()
+            else:
+                return {}
+        finally:
+            sink.discard()
+            reader = getattr(vc, "_reader", None)
+            if reader:
+                # The public summary combines live readers, so isolate this call.
+                from voice_recv_dave import _patch
+                state = getattr(_patch, "_readers", {}).get(reader, {})
+                counts = {k: state.get(k, 0) for k in
+                          ("ok", "fail", "bypass", "nouser", "passthru", "padded", "xerr")}
+                logging.getLogger(__name__).info(
+                    "DAVE %s, process Opus errors during capture=%d", counts,
+                    voice_recv_dave.summary()["undecodable"] - errors)
+            await voice_recv_dave.release_reader(vc)
+        if on_captured and tracks and not stopped.is_set():
+            await on_captured(vc, tracks)
+        return tracks
+    finally:
+        await vc.disconnect(force=True)

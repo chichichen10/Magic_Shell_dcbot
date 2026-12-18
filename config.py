@@ -16,6 +16,9 @@ class Settings:
     dashboard_host: str = "0.0.0.0"
     dashboard_port: int = 80
     asset_root: Path = Path(".")
+    dashboard_admin_token: str | None = None
+    stt_model: str | None = None
+    voice_chat_model: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -39,4 +42,7 @@ class Settings:
             dashboard_host=os.getenv("DASHBOARD_HOST", cls.dashboard_host),
             dashboard_port=int(os.getenv("PORT", str(cls.dashboard_port))),
             asset_root=Path(os.getenv("ASSET_ROOT", ".")),
+            dashboard_admin_token=os.getenv("DASHBOARD_ADMIN_TOKEN"),
+            stt_model=os.getenv("STT_MODEL"),
+            voice_chat_model=os.getenv("VOICE_CHAT_MODEL"),
         )

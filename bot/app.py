@@ -22,6 +22,9 @@ from services import (
     TTSService,
 )
 from state import BotState
+from voice_interject.command import ListenCommand
+from voice_interject.dashboard import mount
+from voice_interject.scheduler import Scheduler
 from web import Dashboard
 
 
@@ -38,6 +41,14 @@ class BotApplication:
         self.state = BotState()
         self.assets = AssetPaths(settings.asset_root)
         self.player = AudioPlayer()
+        self.listen = ListenCommand(
+            api_key=settings.openai_api_key,
+            model=settings.stt_model,
+            fish_key=settings.fish_audio_api_key,
+            reference=settings.fish_reference_id,
+            chat_model=settings.voice_chat_model or settings.openai_model,
+        )
+        self.scheduler = Scheduler(self.client, self.listen, db, busy=self.player.busy)
         self.team_service = TeamService()
         self.tts_service = TTSService(
             settings.fish_audio_api_key, settings.fish_reference_id
@@ -56,6 +67,7 @@ class BotApplication:
             settings,
         )
         self.dashboard = Dashboard(self.repository)
+        mount(self.dashboard.app, self.scheduler, token=settings.dashboard_admin_token)
         self.running_lock = settings.asset_root / "running.lock"
         self._register_handlers()
 
@@ -68,14 +80,16 @@ class BotApplication:
             self.assets,
             self.voice_handler,
             self.running_lock,
+            self.listen,
         )
-        register_voice_events(self.client, self.voice_handler)
+        register_voice_events(self.client, self.voice_handler, self.listen)
         register_message_events(
             self.client,
             self.tree,
             self.settings,
             self.ai_service,
             self.team_service,
+            self.listen,
         )
 
     async def start(self) -> None:
@@ -86,10 +100,16 @@ class BotApplication:
                     port=self.settings.dashboard_port,
                 )
             )
+            tasks = [dashboard_task]
+            if self.settings.dashboard_admin_token:
+                tasks.append(asyncio.create_task(self.scheduler.run()))
             try:
                 await self.client.start(self.settings.bot_token)
             finally:
-                dashboard_task.cancel()
+                self.listen.stop_all()
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def run() -> None:
