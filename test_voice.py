@@ -56,7 +56,6 @@ def main():
     command = ListenCommand(save_sample if args.diagnose_user else None,
                             api_key=setting("OPEN_AI_API_KEY") if args.stt_user or args.reply_user else None,
                             reference=setting("FISH_REFERENCE_ID"),
-                            chat_model=setting("VOICE_CHAT_MODEL"),
                             model=setting("STT_MODEL"))
 
     @client.event

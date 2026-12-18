@@ -45,7 +45,7 @@ class BotApplication:
             model=settings.stt_model,
             fish_key=settings.fish_audio_api_key,
             reference=settings.fish_reference_id,
-            chat_model=settings.voice_chat_model or settings.openai_model,
+            chat_model=settings.openai_model,
         )
         self.scheduler = Scheduler(self.client, self.listen, db, busy=self.player.busy)
         self.team_service = TeamService()

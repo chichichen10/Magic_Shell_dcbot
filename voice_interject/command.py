@@ -139,7 +139,7 @@ class ListenCommand:
                    else "僅在記憶體處理，不保存、不上傳")
         if session.reply:
             storage = ("人聲片段會送到 OpenAI 轉錄，逐字稿與暱稱用於生成回覆，"
-                       "回覆文字會送到 Fish Audio 合成後在語音頻道播放。"
+                       "回覆文字會送到 Fish Audio 合成後在語音頻道播放。沒聽到人聲也會開口，仍會計費。"
                        "本機不存檔，不貼逐字稿，取消無法撤回已送出的請求")
         elif session.stt:
             storage = ("本機不存檔，偵測到的人聲片段會送到 OpenAI 付費轉錄，"
@@ -183,7 +183,7 @@ class ListenCommand:
         try:
             tracks = await asyncio.wait_for(
                 capture(channel, session.speakers, session.stopped, ready=ready if text else None, **options),
-                100 + 2 * extra if session.reply else 65)
+                150 + 2 * extra if session.reply else 65)
         except JoinUnavailable as exc:
             return str(exc)
         finally:
@@ -209,7 +209,7 @@ class ListenCommand:
         from .transcriber import TranscriptionError
         session.processing = asyncio.create_task(self.process_audio(session, tracks, vc))
         try:
-            return await asyncio.wait_for(session.processing, 38 + max(0, session.listen_seconds - 8)
+            return await asyncio.wait_for(session.processing, 90 + max(0, session.listen_seconds - 8)
                                           if session.reply else 30)
         except asyncio.CancelledError:
             if not session.stopped.is_set():
@@ -229,10 +229,19 @@ class ListenCommand:
     async def process_audio(self, session, tracks, vc):
         from fish import DEFAULT_REFERENCE_ID
         from .responder import DEFAULT_CHAT, respond
-        from .transcriber import DEFAULT_MODEL, transcribe
-        if humans(session.channel) != session.speakers:
+        from .transcriber import DEFAULT_MODEL, TranscriptionError, transcribe
+        if session.stopped.is_set() or humans(session.channel) != session.speakers:
             return "成員已變動，已取消轉錄。"
-        lines, failed = await transcribe(tracks, self.api_key, session.stopped, self.model or DEFAULT_MODEL)
+        lines, failed = [], 0
+        if tracks:
+            task = transcribe(tracks, self.api_key, session.stopped, self.model or DEFAULT_MODEL)
+            if session.reply:
+                try:
+                    lines, failed = await asyncio.wait_for(task, 20 + max(0, session.listen_seconds - 8))
+                except (TranscriptionError, asyncio.TimeoutError) as exc:
+                    activity.voice(session.channel, "辨識", str(exc) or "轉錄逾時，改用冷場接話。", "WARNING")
+            else:
+                lines, failed = await task
         tracks.clear()
         if session.stopped.is_set():
             return "轉錄已取消。"
@@ -243,10 +252,11 @@ class ListenCommand:
             activity.voice(session.channel, "辨識", f"{failed} 個片段轉錄失敗", "WARNING")
         if not lines:
             activity.voice(session.channel, "辨識", "沒有辨識出清楚的人聲。")
-            return "沒有辨識出清楚的人聲。"
+            if not session.reply:
+                return "沒有辨識出清楚的人聲。"
         if session.reply:
-            if failed:
-                return "部分語音轉錄失敗，這次不回話。"
+            if humans(session.channel) != session.speakers:
+                return "成員已變動，已取消回覆。"
             return await respond(vc, session.channel, lines, key=self.api_key,
                                  model=self.chat_model or DEFAULT_CHAT, fish_key=self.fish_key,
                                  reference=self.reference or DEFAULT_REFERENCE_ID)

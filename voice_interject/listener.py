@@ -170,7 +170,7 @@ async def capture(channel, speakers, stopped, *, ready=None, on_captured=None, s
                     "DAVE %s, process Opus errors during capture=%d", counts,
                     voice_recv_dave.summary()["undecodable"] - errors)
             await voice_recv_dave.release_reader(vc)
-        if on_captured and tracks and not stopped.is_set():
+        if on_captured and not stopped.is_set():
             await on_captured(vc, tracks)
         return tracks
     finally:

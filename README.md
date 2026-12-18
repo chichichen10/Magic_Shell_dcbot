@@ -20,7 +20,7 @@ TTS, and a Quart dashboard.
 - `OPEN_AI_API_KEY`
 - `FISH_AUDIO_API_KEY`
 
-Optional settings include `OPEN_AI_MODEL`, `FISH_REFERENCE_ID`, `PORT`,
+Optional settings include `FISH_REFERENCE_ID`, `PORT`,
 `DASHBOARD_HOST`, and `ASSET_ROOT`.
 
 Run the bot with `python main.py`.
@@ -104,12 +104,15 @@ WAV 則只包含受測使用者的音軌。
 1. 在語音頻道中，於測試文字頻道傳送 `@test_bot !listen reply`。
 2. 確認提示後，所有參與者於同一文字頻道輸入 `@test_bot !listen yes`。
    正式程式省略標記。可用 `!listen stop` 取消。
-3. 就緒後說話 8 秒。海螺停止收音，留在原頻道等候回覆，播放完或決定沉默後退出。
+3. 就緒後說話 8 秒。海螺停止收音，留在原頻道等候回覆，播放完後退出。
 
-此模式將人聲片段送往 OpenAI，使用逐字稿及發話者暱稱產生一句最多 25 字的回覆。
+此模式將人聲片段送往 OpenAI，使用逐字稿及發話者暱稱產生最多 70 字的阿致口語回覆。
 僅回覆文字送往 Fish Audio，不會在文字頻道貼逐字稿或保存語音檔。
-可用 `VOICE_CHAT_MODEL` 和 `FISH_REFERENCE_ID` 覆寫預設 GPT 模型和海螺音色。
-若成員變動、轉錄不完整或服務逾時，會放棄播放。此模式不會自動定時加入頻道。
+文字聊天、迎新和語音接話統一使用 `gpt-6-luna`，不讀取舊的 `OPEN_AI_MODEL` 或 `VOICE_CHAT_MODEL`。
+可用 `FISH_REFERENCE_ID` 指定海螺音色。語音辨識仍使用獨立的 `STT_MODEL`。
+手動回話與自動插嘴都會在沒有清楚人聲時主動破冰，仍會產生 Chat 與 TTS 費用。
+若只有部分轉錄成功，就依可用片段接話。Chat 無法提供台詞時改用備用句。
+取消、成員變動或語音連線中斷時停止。單次手動測試不會啟用排程。
 
 ## Dashboard 隨機插嘴
 

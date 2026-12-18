@@ -1,4 +1,5 @@
 """Bridge discord.py 2.7.1's voice handshake to davey 0.2's explicit transitions."""
+import asyncio
 import logging
 
 import discord
@@ -55,3 +56,20 @@ class DaveState(VoiceConnectionState):
 class PlaybackClient(discord.VoiceClient):
     def create_connection_state(self):
         return DaveState(self)
+
+    async def wait_for_playback(self, channel):
+        # A completed voice handshake can precede the DAVE welcome. Until
+        # then discord.py would consume the clip without encrypting its frames.
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        while True:
+            if self.channel != channel or not self.is_connected():
+                raise discord.ClientException("Voice channel changed before playback")
+            state = self._connection
+            if not state.dave_protocol_version or state.can_encrypt:
+                log.info("Greeting ready after %.2fs (DAVE v%s)", loop.time() - start,
+                         state.dave_protocol_version)
+                return
+            if loop.time() - start >= 12:
+                raise asyncio.TimeoutError("Greeting DAVE handshake timed out")
+            await asyncio.sleep(0.05)

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from voice_interject import responder, listener
 from voice_interject.activity import activity
 from voice_interject.command import ListenCommand, Session
-from voice_interject.transcriber import Utterance
+from voice_interject.transcriber import TranscriptionError, Utterance
 
 
 class ReplyTests(unittest.IsolatedAsyncioTestCase):
@@ -23,7 +23,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_log_matches_chat_body_and_tts(self):
         response = Mock()
         response.json.return_value = {"choices": [{"message": {"content": json.dumps(
-            {"should_reply": True, "reply": "下次再來"})}}]}
+            {"reply": "下次再來"})}}]}
         with patch("voice_interject.transcriber.transcribe", return_value=(self.lines, 0)), \
                 patch.object(responder, "post", return_value=response) as post, \
                 patch.object(responder, "synthesize", return_value=b"mp3"), \
@@ -36,24 +36,56 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[1]["text"].split("\n", 1)[1], post.await_args.args[-1]["messages"][1]["content"])
         self.assertIn("下次再來", rows[-1]["text"])
         self.assertIn("1.00 秒", rows[-1]["text"])
+        self.assertEqual(post.await_args.args[-1]["model"], "gpt-6-luna")
 
-    async def test_silence_skips_tts(self):
-        with patch("voice_interject.transcriber.transcribe", return_value=(self.lines, 0)), \
-                patch.object(responder, "generate", return_value=None), \
-                patch.object(responder, "synthesize") as synth:
-            result = await self.cmd.transcript(self.session, {42: (b"wav", 1)}, self.vc)
-        self.assertIn("沉默", result)
-        synth.assert_not_called()
-        self.vc.play.assert_not_called()
+    async def test_empty_capture_speaks_before_disconnect(self):
+        self.channel.id = 123
+        self.vc.is_listening.side_effect = [True, False]
+        with patch.object(listener.voice_recv_dave, "listen"), \
+                patch.object(listener.voice_recv_dave, "release_reader"), \
+                patch("voice_interject.transcriber.transcribe") as stt, \
+                patch.object(responder, "generate", return_value="欸，有人嗎？") as chat, \
+                patch.object(responder, "synthesize", return_value=b"mp3") as synth, \
+                patch.object(responder, "decode", return_value=b"pcm"), \
+                patch.object(responder, "play") as play:
+            result = await self.cmd.automatic_reply(self.channel, 1, listen_seconds=0.05)
+        stt.assert_not_awaited()
+        self.assertEqual(chat.await_args.args[3], [])
+        self.assertEqual(synth.await_args.args[-1], "欸，有人嗎？")
+        play.assert_awaited_once_with(self.vc, b"pcm")
+        self.vc.disconnect.assert_awaited_once_with(force=True)
+        self.assertIn("已回話", result)
+
+    async def test_empty_partial_and_failed_transcription_still_speak(self):
+        for stt, chat, pool in [
+            (([], 0), None, responder.ICEBREAKERS),
+            ((self.lines, 1), responder.ReplyError("Chat 失敗"), responder.ASIDES),
+            (TranscriptionError("轉錄失敗"), asyncio.TimeoutError(), responder.ICEBREAKERS),
+        ]:
+            with self.subTest(stt=stt), \
+                    patch("voice_interject.transcriber.transcribe", side_effect=[stt]), \
+                    patch.object(responder, "generate", side_effect=[chat]), \
+                    patch.object(responder, "synthesize", return_value=b"mp3") as synth, \
+                    patch.object(responder, "decode", return_value=b"pcm"), \
+                    patch.object(responder, "play") as play:
+                await self.cmd.transcript(self.session, {42: (b"wav", 1)}, self.vc)
+                self.assertIn(synth.await_args.args[-1], pool)
+                play.assert_awaited_once()
+
+    async def test_cancelled_capture_never_falls_back(self):
+        self.session.stop()
+        with patch.object(responder, "respond") as respond:
+            await self.cmd.transcript(self.session, {}, self.vc)
+        respond.assert_not_awaited()
 
     async def test_reply_limit_and_invalid_output(self):
         client = Mock(post=AsyncMock())
         response = Mock()
         client.post.return_value = response
-        data = {"should_reply": True, "reply": "嘿" * 40}
+        data = {"reply": "嘿" * 80}
         response.json.return_value = {"choices": [{"message": {"content": json.dumps(data)}}]}
         reply = await responder.generate(client, "key", "model", self.lines, {42: "小明"})
-        self.assertEqual(len(reply), 25)
+        self.assertEqual(len(reply), 70)
         response.json.return_value = {}
         with self.assertRaises(responder.ReplyError):
             await responder.generate(client, "key", "model", self.lines, {})

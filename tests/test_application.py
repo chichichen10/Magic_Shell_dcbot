@@ -12,6 +12,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         settings = Settings("test", "test", "test", dashboard_admin_token="secret")
         app = BotApplication(settings, db={})
         async with app.client:
+            self.assertEqual(app.ai_service._model, "gpt-6-luna")
+            self.assertEqual(app.listen.chat_model, app.ai_service._model)
             self.assertIs(app.scheduler.command, app.listen)
             web = app.dashboard.app.test_client()
             self.assertEqual((await web.get("/voice")).status_code, 200)
