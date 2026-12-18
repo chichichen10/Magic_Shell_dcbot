@@ -34,6 +34,21 @@ class TransitionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AudioTests(unittest.TestCase):
+    def test_long_capture_keeps_late_speech_and_stops_at_limit(self):
+        with patch.object(listener.time, "monotonic", return_value=100) as now:
+            sink = listener.SpeakerSink({1}, seconds=60)
+            data = Obj(pcm=b"x" * listener.FRAME_SIZE)
+            now.return_value = 159
+            sink.write(Obj(id=1, bot=False), data)
+            now.return_value = 160
+            sink.write(Obj(id=1, bot=False), data)
+            audio, duration = sink.finish()[1]
+        self.assertEqual(duration, 0.02)
+        with wave.open(io.BytesIO(audio)) as wav:
+            self.assertEqual(wav.getnframes(), 60 * 48000)
+            wav.setpos(59 * 48000)
+            self.assertEqual(wav.readframes(960), data.pcm)
+
     def test_simultaneous_speakers_and_gap(self):
         a, b = Obj(id=1, bot=False), Obj(id=2, bot=False)
         pcm = b"\x10\x00" * (listener.FRAME_SIZE // 2)

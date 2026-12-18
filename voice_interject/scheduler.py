@@ -18,6 +18,7 @@ class Settings:
     channels: tuple[str, ...] = ()
     min_seconds: int = 180
     max_seconds: int = 420
+    listen_seconds: int = 15
 
     @classmethod
     def parse(cls, data):
@@ -33,7 +34,11 @@ class Settings:
         low, high = data.get("min_seconds", 180), data.get("max_seconds", 420)
         if type(low) is not int or type(high) is not int or not 1 <= low <= high <= 86400:
             raise ValueError("間隔須介於 1 秒至 24 小時，最短不得大於最長。")
-        return cls(data["enabled"], minimum, tuple(dict.fromkeys(ids)), low, high)
+        # Previously saved schedules were authorised for eight seconds.
+        duration = data.get("listen_seconds", 8)
+        if type(duration) is not int or not 1 <= duration <= 60:
+            raise ValueError("收音時間須為 1 至 60 秒的整數。")
+        return cls(data["enabled"], minimum, tuple(dict.fromkeys(ids)), low, high, duration)
 
 
 def available_channels(guild):
@@ -103,7 +108,7 @@ class Scheduler:
             candidates = self.eligible(guild, settings)
             if candidates:
                 channel = random.choice(candidates)
-                result = await self.command.automatic_reply(channel, settings.minimum)
+                result = await self.command.automatic_reply(channel, settings.minimum, settings.listen_seconds)
             else:
                 result = "本輪沒有符合條件的頻道，或語音使用中。"
         except Exception:

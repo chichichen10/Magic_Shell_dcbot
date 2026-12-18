@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from quart import Quart
 
-from voice_interject.activity import activity
+from voice_interject.activity import Activity, activity
 from voice_interject.command import ListenCommand, Session
 from voice_interject.dashboard import LocalStore, mount
 from voice_interject.scheduler import Scheduler
@@ -30,7 +30,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.command = ListenCommand(api_key="test", fish_key="test")
         self.scheduler = Scheduler(self.client, self.command, self.store)
         self.config = dict(enabled=True, minimum=1, channels=[str(self.channel.id)],
-                           min_seconds=180, max_seconds=420)
+                           min_seconds=180, max_seconds=420, listen_seconds=30)
         app = Quart("test_voice")
         mount(app, self.scheduler, token="test")
         self.web = app.test_client()
@@ -42,7 +42,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.web.put("/api/voice?guild=101", json=self.config)).status_code, 401)
         data = await (await self.web.get("/api/voice", headers=self.auth)).get_json()
         self.assertEqual(data["settings"], dict(enabled=False, channels=[], minimum=2,
-                                                min_seconds=180, max_seconds=420))
+                                                min_seconds=180, max_seconds=420, listen_seconds=15))
         self.assertIsNone(data["next_at"])
         self.assertEqual(data["channels"][0]["people"], 1)
         self.assertEqual(len(data["channels"]), 1)
@@ -68,6 +68,24 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fresh["reset"])
         self.assertNotIn("測試語音甲", str(fresh))
 
+    async def test_all_guilds_and_source(self):
+        path = "/api/voice/logs?guild=101&scope=all"
+        self.assertEqual((await self.web.get(path)).status_code, 401)
+        activity.voice(self.channel, "辨識", "第一台")
+        activity.voice(Obj(guild=self.other, name="聊天"), "TTS", "第二台")
+        activity.add(123456, "辨識", "已離開")
+        rows = (await (await self.web.get(path, headers=self.auth)).get_json())["rows"]
+        self.assertEqual([r["source"] for r in rows[-2:]], ["測試 / 測試區", "另一個 / 聊天"])
+        self.assertNotIn("已離開", str(rows))
+
+    def test_activity_cap(self):
+        feed = Activity()
+        for i in range(501):
+            feed.add(None, "bot", str(i))
+        rows = feed.read(101, None)["rows"]
+        self.assertEqual(len(rows), 500)
+        self.assertEqual((rows[0]["text"], rows[-1]["text"]), ("1", "500"))
+
     async def test_save_persists_and_isolated(self):
         res = await self.web.put("/api/voice?guild=101", headers=self.auth, json=self.config)
         self.assertEqual(res.status_code, 200)
@@ -76,12 +94,15 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(179 <= data["next_in"] <= 420)
         restarted = Scheduler(self.client, self.command, self.store)
         self.assertEqual((await restarted.load(self.guild)).minimum, 1)
+        self.assertEqual((await restarted.load(self.guild)).listen_seconds, 30)
         self.assertFalse((await restarted.load(self.other)).enabled)
 
     async def test_invalid_config(self):
         for invalid in [dict(minimum=0), dict(minimum=True), dict(minimum=1.5),
                         dict(min_seconds=0), dict(min_seconds=421), dict(max_seconds=86401),
                         dict(min_seconds=True), dict(min_seconds=1.5),
+                        dict(listen_seconds=0), dict(listen_seconds=61),
+                        dict(listen_seconds=True), dict(listen_seconds=1.5),
                         dict(channels=[]), dict(channels=["88"]), dict(channels=["123"])]:
             result = await self.web.put("/api/voice?guild=101", headers=self.auth,
                                         json=self.config | invalid)
@@ -108,6 +129,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.store["voice_auto_101"] = '{"enabled":true,"minimum":1,"channels":["42"]}'
         cfg = await self.scheduler.load(self.guild)
         self.assertEqual((cfg.min_seconds, cfg.max_seconds, cfg.channels), (180, 420, ("42",)))
+        self.assertEqual(cfg.listen_seconds, 8)
         with patch("voice_interject.scheduler.random.randint", return_value=70) as choose:
             await self.scheduler.save(self.guild, self.config | dict(min_seconds=40, max_seconds=90))
             choose.assert_called_once_with(40, 90)
@@ -124,7 +146,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         auto.assert_not_called()
         self.scheduler.deadlines[101] = 0
         await self.scheduler.tick(self.guild)
-        auto.assert_awaited_once_with(self.channel, 1)
+        auto.assert_awaited_once_with(self.channel, 1, 30)
         self.assertGreater(self.scheduler.deadlines[101], 0)
 
     async def test_eligibility_is_live(self):
@@ -149,7 +171,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(101, self.scheduler.deadlines)
 
     async def test_automatic_uses_reply_flow_without_manual_prompt(self):
-        async def capture(channel, speakers, stopped, *, ready, on_captured):
+        async def capture(channel, speakers, stopped, *, ready, on_captured, seconds):
+            self.assertEqual(seconds, 30)
             self.assertIsNone(ready)
             self.assertEqual(speakers, {1})
             self.assertTrue(self.command.busy(self.guild))

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>隨機插嘴 · 神奇海螺</title>
   <link rel="stylesheet" href="/static/voice.css?v=3">
-  <script src="/static/voice.js?v=3" defer></script>
+  <script src="/static/voice.js?v=4" defer></script>
 </head>
 <body>
 <main>
@@ -39,7 +39,13 @@
       <section class="card">
         <label class="row"><strong>啟用自動插嘴</strong>
           <input id="enabled" type="checkbox" role="switch"></label>
-        <p>到點後隨機挑一個符合條件的頻道，聽 8 秒。人數不足或語音忙碌時跳過本輪。</p>
+        <p>到點後隨機挑一個符合條件的頻道。人數不足或語音忙碌時跳過本輪。</p>
+        <hr>
+        <div class="row">
+          <label for="listenSeconds"><strong>每次收音時間</strong></label>
+          <div><input id="listenSeconds" type="number" min="1" max="60" step="1" required> 秒</div>
+        </div>
+        <p>自動插嘴可聽 1～60 秒。收音越久，轉錄費用和等待時間可能越高。</p>
         <hr>
         <div class="row">
           <strong>進入間隔</strong>
@@ -70,6 +76,13 @@
   <section class="card console" aria-label="即時日誌">
     <div class="row"><strong>即時日誌</strong><small id="sync">連線中</small></div>
     <div class="row tools">
+      <label for="scope">日誌範圍</label>
+      <select id="scope">
+        <option value="guild">目前伺服器</option>
+        <option value="all">全部伺服器與頻道</option>
+      </select>
+    </div>
+    <div class="row tools">
       <select id="filter" aria-label="篩選日誌">
         <option value="all">全部紀錄</option>
         <option value="voice">辨識、Chat 與 TTS</option>
@@ -78,7 +91,7 @@
       <label><input type="checkbox" id="follow" checked>跟隨最新</label>
     </div>
     <div id="log" tabindex="0" aria-label="日誌內容"></div>
-    <small>台灣時間 · 每 2 秒更新 · 最多 200 筆<br>系統日誌涵蓋整台 Bot，對話僅顯示所選伺服器。</small>
+    <small>台灣時間 · 每 2 秒更新 · 最多 500 行<br>系統日誌涵蓋整台 Bot。切換日誌範圍不影響排程設定。</small>
   </section>
   </div>
 </main>

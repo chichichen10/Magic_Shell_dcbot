@@ -59,7 +59,11 @@ def mount(app, scheduler, *, token=None, local=False):
         if not guild:
             return jsonify(error="找不到指定的伺服器。"), 404
         if request.path == "/api/voice/logs":
-            response = jsonify(activity.read(guild.id, request.args.get("after")))
+            scope = request.args.get("scope", "guild")
+            if scope not in ("guild", "all"):
+                return jsonify(error="日誌範圍錯誤。"), 400
+            allowed = {g.id for g in guilds.values()} if scope == "all" else None
+            response = jsonify(activity.read(guild.id, request.args.get("after"), all_guilds=allowed))
             response.headers["Cache-Control"] = "no-store"
             return response
         if request.method == "PUT":

@@ -11,6 +11,7 @@ import voice_recv_dave
 from discord.ext import voice_recv
 from discord.ext.voice_recv.gateway import hook
 
+from .activity import activity
 from .connection import DaveState
 
 RETRY_DELAY = 2
@@ -54,15 +55,16 @@ async def join_voice(channel, stopped):
 
 SECONDS = 8
 FRAME_SIZE = discord.opus.Decoder.FRAME_SIZE  # 20 ms, 48 kHz stereo s16
-SLOTS = SECONDS * 50
 SILENCE = bytes(FRAME_SIZE)
 
 
 class SpeakerSink(voice_recv.AudioSink):
     """Bounded per-user tracks on a shared clock. write runs on a reader thread."""
 
-    def __init__(self, speakers):
+    def __init__(self, speakers, seconds=SECONDS):
         super().__init__()
+        self.seconds = seconds
+        self.slots = round(seconds * 50)
         self.speakers = frozenset(speakers)
         self.lock = threading.Lock()
         self.closed = False
@@ -79,14 +81,14 @@ class SpeakerSink(voice_recv.AudioSink):
             return
         with self.lock:
             elapsed = time.monotonic() - self.started
-            if self.closed or elapsed >= SECONDS:
+            if self.closed or elapsed >= self.seconds:
                 return
             track = self.frames.setdefault(user.id, {})
             slot = int(elapsed * 50)
             # A jitter buffer can deliver several consecutive packets at once.
             if track:
                 slot = max(slot, next(reversed(track)) + 1)
-            if slot < SLOTS:
+            if slot < self.slots:
                 track[slot] = data.pcm
 
     def cleanup(self):
@@ -106,7 +108,7 @@ class SpeakerSink(voice_recv.AudioSink):
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wav:
                 wav.setparams((2, 2, 48000, 0, "NONE", ""))
-                wav.writeframes(b"".join(frames.get(i, SILENCE) for i in range(SLOTS)))
+                wav.writeframes(b"".join(frames.get(i, SILENCE) for i in range(self.slots)))
             tracks[uid] = (buf.getvalue(), len(frames) / 50)
         self.frames.clear()
         return tracks
@@ -124,7 +126,9 @@ async def wait_for_dave(vc, stopped):
     logging.getLogger(__name__).info("DAVE ready after %.2fs", time.monotonic() - start)
 
 
-async def capture(channel, speakers, stopped, *, ready=None, on_captured=None):
+async def capture(channel, speakers, stopped, *, ready=None, on_captured=None, seconds=None):
+    if seconds is None:
+        seconds = SECONDS
     if not discord.opus.is_loaded() and os.getenv("OPUS_PATH"):
         discord.opus.load_opus(os.path.join(os.environ["OPUS_PATH"], "libopus.so"))
     discord.opus.Decoder()  # Fail before connecting if libopus is unavailable.
@@ -139,16 +143,18 @@ async def capture(channel, speakers, stopped, *, ready=None, on_captured=None):
             await ready()
         if stopped.is_set() or vc.channel != channel:
             return {}
-        sink = SpeakerSink(speakers)
+        sink = SpeakerSink(speakers, seconds)
         errors = voice_recv_dave.summary()["undecodable"]
         try:
             await voice_recv_dave.listen(vc, sink)
+            activity.voice(channel, "收音", f"開始收音，預計 {seconds} 秒")
             try:
-                await asyncio.wait_for(stopped.wait(), timeout=SECONDS)
+                await asyncio.wait_for(stopped.wait(), timeout=seconds)
             except asyncio.TimeoutError:
                 if not vc.is_connected() or not vc.is_listening() or vc.channel != channel:
                     raise RuntimeError("Voice reader disconnected")
                 tracks = sink.finish()
+                activity.voice(channel, "收音", f"收音結束，收到 {len(tracks)} 人的非靜音音訊")
             else:
                 return {}
         finally:

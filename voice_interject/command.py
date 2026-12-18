@@ -17,6 +17,7 @@ class Session:
     stt: bool = False
     reply: bool = False
     automatic: bool = False
+    listen_seconds: int = 8
     agreed: set[int] = field(default_factory=set)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     stopped: asyncio.Event = field(default_factory=asyncio.Event)
@@ -54,14 +55,15 @@ class ListenCommand:
         for session in self.sessions.values():
             session.stop()
 
-    async def automatic_reply(self, channel, minimum):
+    async def automatic_reply(self, channel, minimum, listen_seconds=8):
         """Use the same guild reservation and cancellation path as manual tests."""
         guild = channel.guild
         speakers = humans(channel)
         if (guild.id in self.sessions or guild.voice_client or len(speakers) < minimum
                 or not self.api_key or not self.fish_key):
             return "略過本輪"
-        session = Session(channel, channel.id, speakers, reply=True, automatic=True)
+        session = Session(channel, channel.id, speakers, reply=True, automatic=True,
+                          listen_seconds=listen_seconds)
         self.sessions[guild.id] = session
         try:
             return await self.record(session)
@@ -175,10 +177,13 @@ class ListenCommand:
             result = await self.transcript(session, tracks, vc)
 
         options = {"on_captured": on_captured} if session.reply else {}
+        if session.automatic:
+            options["seconds"] = session.listen_seconds
+        extra = max(0, session.listen_seconds - 8)
         try:
             tracks = await asyncio.wait_for(
                 capture(channel, session.speakers, session.stopped, ready=ready if text else None, **options),
-                100 if session.reply else 65)
+                100 + 2 * extra if session.reply else 65)
         except JoinUnavailable as exc:
             return str(exc)
         finally:
@@ -204,17 +209,18 @@ class ListenCommand:
         from .transcriber import TranscriptionError
         session.processing = asyncio.create_task(self.process_audio(session, tracks, vc))
         try:
-            return await asyncio.wait_for(session.processing, 38 if session.reply else 30)
+            return await asyncio.wait_for(session.processing, 38 + max(0, session.listen_seconds - 8)
+                                          if session.reply else 30)
         except asyncio.CancelledError:
             if not session.stopped.is_set():
                 raise
             return "轉錄已取消。"
         except asyncio.TimeoutError:
-            activity.add(session.channel.guild.id, "處理", "語音處理逾時，已中止。", "WARNING")
+            activity.voice(session.channel, "處理", "語音處理逾時，已中止。", "WARNING")
             return "語音處理逾時，已中止。"
         except (TranscriptionError, ReplyError) as exc:
             stage = exc.stage if isinstance(exc, ReplyError) else "辨識"
-            activity.add(session.channel.guild.id, stage, str(exc), "ERROR")
+            activity.voice(session.channel, stage, str(exc), "ERROR")
             return str(exc)
         finally:
             tracks.clear()
@@ -230,14 +236,13 @@ class ListenCommand:
         tracks.clear()
         if session.stopped.is_set():
             return "轉錄已取消。"
-        gid = session.channel.guild.id
         names = {m.id: getattr(m, "display_name", "玩家") for m in session.channel.members if not m.bot}
         for line in lines:
-            activity.add(gid, "辨識", f"{line.start_ms / 1000:.2f}s · {names.get(line.user_id, '玩家')}　{line.text}")
+            activity.voice(session.channel, "辨識", f"{line.start_ms / 1000:.2f}s · {names.get(line.user_id, '玩家')}　{line.text}")
         if failed:
-            activity.add(gid, "辨識", f"{failed} 個片段轉錄失敗", "WARNING")
+            activity.voice(session.channel, "辨識", f"{failed} 個片段轉錄失敗", "WARNING")
         if not lines:
-            activity.add(gid, "辨識", "沒有辨識出清楚的人聲。")
+            activity.voice(session.channel, "辨識", "沒有辨識出清楚的人聲。")
             return "沒有辨識出清楚的人聲。"
         if session.reply:
             if failed:

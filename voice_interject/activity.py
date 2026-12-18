@@ -11,14 +11,19 @@ class Activity(logging.Handler):
         super().__init__(logging.INFO)
         self.entries = OrderedDict()
 
-    def add(self, guild, stage, text, level="INFO"):
+    def voice(self, channel, stage, text, level="INFO"):
+        server = getattr(channel.guild, "name", str(channel.guild.id))
+        name = getattr(channel, "name", "語音頻道")
+        self.add(channel.guild.id, stage, text, level, source=f"{server} / {name}")
+
+    def add(self, guild, stage, text, level="INFO", *, source=None):
         key = uuid4().hex
         self.acquire()
         try:
             self.entries[key] = (guild, dict(id=key, at=int(time.time() * 1000),
                                              stage=stage, text=text[:4096], level=level,
-                                             voice=guild is not None))
-            if len(self.entries) > 200:
+                                             source=source, voice=guild is not None))
+            if len(self.entries) > 500:
                 self.entries.popitem(last=False)
         finally:
             self.release()
@@ -40,10 +45,11 @@ class Activity(logging.Handler):
         except Exception:
             self.handleError(record)
 
-    def read(self, guild, cursor):
+    def read(self, guild, cursor, *, all_guilds=None):
+        scopes = {guild} if all_guilds is None else set(all_guilds)
         self.acquire()
         try:
-            rows = [row for scope, row in self.entries.values() if scope in (None, guild)]
+            rows = [row for scope, row in self.entries.values() if scope is None or scope in scopes]
         finally:
             self.release()
         ids = [row["id"] for row in rows]

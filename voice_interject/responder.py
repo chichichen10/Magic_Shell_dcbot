@@ -36,11 +36,11 @@ async def post(client, service, url, key, payload):
         raise ReplyError(f"{service} 連線失敗或逾時。") from None
 
 
-async def generate(client, key, model, lines, names, *, guild=None):
+async def generate(client, key, model, lines, names, *, channel=None):
     dialogue = [{"name": names.get(u.user_id, "玩家"), "text": u.text} for u in lines]
     content = json.dumps(dialogue, ensure_ascii=False)
-    if guild is not None:
-        activity.add(guild, "Chat 輸入", f"{model}\n{content}")
+    if channel is not None:
+        activity.voice(channel, "Chat 輸入", f"{model}\n{content}")
     response = await post(client, "OpenAI", "https://api.openai.com/v1/chat/completions", key, {
         "model": model,
         "messages": [{"role": "system", "content": PERSONA},
@@ -115,15 +115,14 @@ async def play(vc, pcm):
 
 async def respond(vc, channel, lines, *, key, model, fish_key, reference):
     names = {m.id: m.display_name for m in channel.members if not m.bot}
-    gid = channel.guild.id
     async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
-        reply = await generate(client, key, model, lines, names, guild=gid)
-        activity.add(gid, "Chat 回覆", reply or "保持沉默，略過 TTS。")
+        reply = await generate(client, key, model, lines, names, channel=channel)
+        activity.voice(channel, "Chat 回覆", reply or "保持沉默，略過 TTS。")
         if not reply:
             return "海螺這次決定保持沉默。"
         try:
             mp3 = await synthesize(client, fish_key, reference, reply)
-            activity.add(gid, "TTS", f"Fish Audio 合成成功 · {len(mp3):,} bytes　{reply}")
+            activity.voice(channel, "TTS", f"Fish Audio 合成成功 · {len(mp3):,} bytes　{reply}")
             pcm = await decode(mp3)
             if not vc.is_connected() or vc.channel != channel or vc.is_listening():
                 raise ReplyError("語音連線已變動，跳過播放。")
@@ -131,6 +130,6 @@ async def respond(vc, channel, lines, *, key, model, fish_key, reference):
         except ReplyError as exc:
             exc.stage = "TTS"
             raise
-    activity.add(gid, "TTS", f"播放完成 · {len(pcm) / 192000:.2f} 秒　{reply}")
+    activity.voice(channel, "TTS", f"播放完成 · {len(pcm) / 192000:.2f} 秒　{reply}")
     log.info("Voice reply playback complete (%d characters)", len(reply))
     return "海螺已回話並離開。"

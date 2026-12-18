@@ -52,6 +52,7 @@ function render(data) {
   const cfg = data.settings;
   el("enabled").checked = cfg.enabled;
   el("minimum").value = cfg.minimum;
+  el("listenSeconds").value = cfg.listen_seconds;
   showRange(cfg.min_seconds, cfg.max_seconds, cfg.min_seconds % 60 || cfg.max_seconds % 60 ? 1 : 60);
   schedule(data);
   el("channels").replaceChildren();
@@ -74,12 +75,7 @@ function render(data) {
   dirty = false;
   el("summary").textContent = cfg.enabled ? "已套用排程" : "不會自動加入頻道";
   el("workspace").hidden = false;
-  if (changed) {
-    el("log").replaceChildren();
-    el("sync").textContent = "連線中";
-    el("follow").checked = true;
-    syncLogs();
-  }
+  if (changed) resetLogs();
   if (el("unlock")) el("unlock").hidden = true;
 }
 async function load(id, changes, silent = false) {
@@ -142,7 +138,8 @@ el("settings").onsubmit = event => {
   if (enabled && !channels.length) return message("啟用前請至少勾選一個頻道。", true);
   const min_seconds = seconds("low"), max_seconds = seconds("high");
   if (min_seconds > max_seconds) return message("最短間隔不得大於最長間隔。", true);
-  load(guild, {enabled, channels, minimum: el("minimum").valueAsNumber, min_seconds, max_seconds});
+  load(guild, {enabled, channels, minimum: el("minimum").valueAsNumber, min_seconds, max_seconds,
+    listen_seconds: el("listenSeconds").valueAsNumber});
 };
 const feed = el("log");
 function filterLogs() {
@@ -156,12 +153,20 @@ el("filter").onchange = el("follow").onchange = filterLogs;
 feed.onscroll = () => {
   if (feed.scrollHeight - feed.clientHeight - feed.scrollTop > 24) el("follow").checked = false;
 };
-let fetching = false;
+let fetching = false, logVersion = 0;
+function resetLogs() {
+  logVersion++;
+  feed.replaceChildren();
+  el("sync").textContent = "連線中";
+  el("follow").checked = true;
+  syncLogs();
+}
+el("scope").onchange = resetLogs;
 async function syncLogs() {
   if (!guild || fetching || document.hidden) return;
   fetching = true;
-  const current = guild;
-  const params = new URLSearchParams({guild, after: feed.lastElementChild?.dataset.id || ""});
+  const current = logVersion;
+  const params = new URLSearchParams({guild, scope: el("scope").value, after: feed.lastElementChild?.dataset.id || ""});
   const headers = {"X-Voice-Dashboard": "1"};
   if (password) headers.Authorization = "Bearer " + password;
   try {
@@ -170,7 +175,7 @@ async function syncLogs() {
     });
     if (!res.ok) throw new Error();
     const data = await res.json();
-    if (current !== guild) return;
+    if (current !== logVersion) return;
     if (data.reset) feed.replaceChildren();
     const ids = new Set(data.ids);
     for (const item of [...feed.children]) {
@@ -182,17 +187,17 @@ async function syncLogs() {
       item.classList.toggle("voice", entry.voice);
       item.classList.toggle("alert", ["WARNING", "ERROR", "CRITICAL"].includes(entry.level));
       const heading = document.createElement("b");
-      heading.textContent = [taipei.format(entry.at), entry.stage, entry.level].join(" · ");
+      heading.textContent = [taipei.format(entry.at), entry.source, entry.stage, entry.level].filter(Boolean).join(" · ");
       item.append(heading, entry.text);
       feed.append(item);
     }
     filterLogs();
     el("sync").textContent = "已同步 " + taipei.format(Date.now()).slice(-8);
   } catch {
-    if (current === guild) el("sync").textContent = "連線中斷，重試中";
+    if (current === logVersion) el("sync").textContent = "連線中斷，重試中";
   } finally {
     fetching = false;
-    if (current !== guild) syncLogs();
+    if (current !== logVersion) syncLogs();
   }
 }
 setInterval(syncLogs, 2000);
