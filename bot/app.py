@@ -3,7 +3,6 @@ import traceback
 
 import discord
 from discord import app_commands
-from replit import db
 
 from bot.commands import register_general_commands, register_team_commands
 from bot.events import (
@@ -29,7 +28,7 @@ from web import Dashboard
 
 
 class BotApplication:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, db):
         self.settings = settings
         intents = discord.Intents.default()
         intents.message_content = True
@@ -113,11 +112,14 @@ class BotApplication:
 
 
 def run() -> None:
+    # Importing Replit with a configured database starts its background refresh timer.
+    from replit import db
+
     settings = Settings.from_env()
     running_lock = settings.asset_root / "running.lock"
     running_lock.unlink(missing_ok=True)
     try:
-        asyncio.run(BotApplication(settings).start())
+        asyncio.run(BotApplication(settings, db).start())
     except Exception:
         traceback.print_exc()
         raise

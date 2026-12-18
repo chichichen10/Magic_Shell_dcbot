@@ -9,8 +9,8 @@ from config import Settings
 
 class ApplicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_voice_hooks_and_dashboard(self):
-        with patch("bot.app.db", {}):
-            app = BotApplication(Settings("test", "test", "test", dashboard_admin_token="secret"))
+        settings = Settings("test", "test", "test", dashboard_admin_token="secret")
+        app = BotApplication(settings, db={})
         async with app.client:
             self.assertIs(app.scheduler.command, app.listen)
             web = app.dashboard.app.test_client()
