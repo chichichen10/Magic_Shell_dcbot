@@ -38,6 +38,21 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1.00 秒", rows[-1]["text"])
         self.assertEqual(post.await_args.args[-1]["model"], "gpt-6-luna")
 
+    async def test_interleaved_fragments_keep_distinct_speakers_with_same_name(self):
+        lines = [Utterance(42, 900, "我沒大"), Utterance(43, 500, "直接開"),
+                 Utterance(42, 100, "等我"), Utterance(44, 900, "外送")]
+        response = Mock()
+        response.json.return_value = {"choices": [{"message": {"content": json.dumps({"reply": "哈" * 95})}}]}
+        with patch.object(responder, "post", return_value=response) as post:
+            reply = await responder.generate(Mock(), "key", "model", lines, {42: "小明", 43: "小明"})
+        messages = post.await_args.args[-1]["messages"]
+        self.assertEqual(json.loads(messages[1]["content"]), [
+            {"name": "小明", "fragments": [{"start_ms": 100, "text": "等我"}, {"start_ms": 900, "text": "我沒大"}]},
+            {"name": "小明", "fragments": [{"start_ms": 500, "text": "直接開"}]},
+            {"name": "玩家", "fragments": [{"start_ms": 900, "text": "外送"}]},
+        ])
+        self.assertEqual(len(reply), 90)
+
     async def test_empty_capture_speaks_before_disconnect(self):
         self.channel.id = 123
         self.vc.is_listening.side_effect = [True, False]
