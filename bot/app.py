@@ -46,11 +46,12 @@ class BotApplication:
             fish_key=settings.fish_audio_api_key,
             reference=settings.fish_reference_id,
             chat_model=settings.openai_model,
+            usage=self.repository.api_usage,
         )
         self.scheduler = Scheduler(self.client, self.listen, db, busy=self.player.busy)
         self.team_service = TeamService()
         self.tts_service = TTSService(
-            settings.fish_audio_api_key, settings.fish_reference_id
+            settings.fish_audio_api_key, settings.fish_reference_id, usage=self.repository.api_usage
         )
         self.ai_service = AIMessageService(
             settings.openai_api_key,

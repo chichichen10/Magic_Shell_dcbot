@@ -1,10 +1,13 @@
 import datetime
 from typing import Any
 
+from api_usage import ApiUsage
+
 
 class BotRepository:
     def __init__(self, database: Any):
         self._db = database
+        self.api_usage = ApiUsage(database)
 
     def _get(self, key: str, default: Any) -> Any:
         try:

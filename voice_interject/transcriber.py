@@ -71,7 +71,7 @@ def converter():
     return OpenCC("s2tw")
 
 
-async def request_text(client, clip, model):
+async def request_text(client, clip, model, *, usage=None):
     try:
         response = await client.post(
             "https://api.openai.com/v1/audio/transcriptions",
@@ -79,6 +79,8 @@ async def request_text(client, clip, model):
             files={"file": ("speech.wav", clip.wav, "audio/wav")},
         )
         response.raise_for_status()
+        if usage is not None:
+            await asyncio.to_thread(usage.stt, model, clip.wav)
         text = response.json()["text"].strip()
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
@@ -92,7 +94,7 @@ async def request_text(client, clip, model):
     return converter().convert(" ".join(text.split()))
 
 
-async def transcribe(tracks, api_key, stopped, model=DEFAULT_MODEL):
+async def transcribe(tracks, api_key, stopped, model=DEFAULT_MODEL, *, usage=None):
     clips = []
     for uid, (wav, _) in tracks.items():
         if stopped.is_set():
@@ -108,7 +110,7 @@ async def transcribe(tracks, api_key, stopped, model=DEFAULT_MODEL):
             async with limit:
                 if stopped.is_set():
                     return None
-                text = await request_text(client, clip, model)
+                text = await request_text(client, clip, model, usage=usage)
                 return Utterance(clip.user_id, clip.start_ms, text) if text else None
 
         results = await asyncio.gather(*(one(c) for c in clips), return_exceptions=True)

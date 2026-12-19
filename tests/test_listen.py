@@ -176,7 +176,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.command = ListenCommand(api_key="test")
         started = asyncio.Event()
 
-        async def delayed(*args):
+        async def delayed(*args, **kwargs):
             started.set()
             await asyncio.sleep(60)
 

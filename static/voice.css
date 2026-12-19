@@ -43,14 +43,26 @@ footer { position: sticky; bottom: 0; background: #f0f6f4; padding: 18px 0; }
 main:has(#workspace:not([hidden])) { width: min(1380px, 94%); }
 #workspace:not([hidden]) { display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); gap: 24px; align-items: start; }
 .console { position: sticky; top: 18px; margin-top: 0; min-width: 0; padding: 18px; }
+.cost-panel { font-variant-numeric: tabular-nums; }
+.cost-panel #costMonth { display: block; }
+#costTotal { font-size: 1.5rem; color: #007464; white-space: nowrap; }
+#costRows { margin: 8px 0; }
+.cost-row { padding: 5px 0; border-bottom: 1px solid #e4ecea; align-items: baseline; }
+.cost-row small { display: block; font-size: .78rem; }
+.cost-row > strong { white-space: nowrap; font-size: .9rem; }
+#costNote { font-size: .78rem; }
+.balance-row { border-top: 1px solid #e4ecea; padding-top: 12px; margin-top: 12px; }
+.balance-row small { display: block; font-size: .78rem; }
+#fishBalance { white-space: nowrap; color: #007464; font-size: 1.2rem; }
 .tools { margin: 14px 0; }
 .tools label { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: .9rem; }
-#log { background: #102927; color: #ecf7f3; font: 14px/1.6 ui-monospace, monospace; height: clamp(280px, 65vh, 850px); overflow: auto; border-radius: 10px; padding: 0 14px; margin-bottom: 10px; }
+#log { background: #102927; color: #ecf7f3; font: 14px/1.6 ui-monospace, monospace; height: clamp(220px, calc(100vh - 530px), 850px); overflow: auto; border-radius: 10px; padding: 0 14px; margin-bottom: 10px; }
 #log::before { display: block; color: #acc9c1; padding: 16px 0; content: "等待符合條件的日誌…"; }
 #log:has(article:not([hidden]))::before { display: none; }
 #log article { border-bottom: 1px solid #294440; padding: 11px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #log b { display: block; color: #a1bfba; font-size: 12px; margin-bottom: 3px; }
 #log .voice b { color: #75efc0; }
+#log .api b { color: #f8da83; }
 #log .alert b { color: #ffac87; }
 @media (max-width: 920px) {
   #workspace:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 10px; }

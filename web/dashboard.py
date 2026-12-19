@@ -60,12 +60,10 @@ class Dashboard:
                 dashboard_logger.error("wrong command: " + command)
 
         online = (self.root / "running.lock").exists()
-        tokens = self.repository.get_token_usage()
         return await render_template(
             "index.html",
             online=online,
             bot_name=self.repository.get_bot_name(),
-            price=f"{(tokens * 0.002 / 1000):.5f}",
             online_text="Online" if online else "Offline",
             online_class="is-success" if online else "is-danger",
         )

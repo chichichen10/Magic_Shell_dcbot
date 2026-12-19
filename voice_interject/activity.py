@@ -16,13 +16,13 @@ class Activity(logging.Handler):
         name = getattr(channel, "name", "語音頻道")
         self.add(channel.guild.id, stage, text, level, source=f"{server} / {name}")
 
-    def add(self, guild, stage, text, level="INFO", *, source=None):
+    def add(self, guild, stage, text, level="INFO", *, source=None, api=None):
         key = uuid4().hex
         self.acquire()
         try:
             self.entries[key] = (guild, dict(id=key, at=int(time.time() * 1000),
                                              stage=stage, text=text[:4096], level=level,
-                                             source=source, voice=guild is not None))
+                                             source=source, voice=guild is not None, api=api))
             if len(self.entries) > 500:
                 self.entries.popitem(last=False)
         finally:
@@ -38,10 +38,11 @@ class Activity(logging.Handler):
             self.release()
 
     def emit(self, record):
-        if record.name.split(".")[0] not in {"bot", "discord", "voice_interject", "voice_recv_dave"}:
+        if record.name.split(".")[0] not in {"bot", "discord", "voice_interject", "voice_recv_dave", "api_usage"}:
             return
         try:
-            self.add(None, record.name, self.format(record), record.levelname)
+            api = getattr(record, "api_category", None)
+            self.add(None, "API 費用" if api else record.name, self.format(record), record.levelname, api=api)
         except Exception:
             self.handleError(record)
 

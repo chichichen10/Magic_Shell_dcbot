@@ -8,7 +8,6 @@ import discord
 from mechanize import Browser
 from openai import OpenAI
 
-from logger import logger
 from repositories import BotRepository
 
 
@@ -65,7 +64,6 @@ class AIMessageService:
         self._model = model
         self._repository = repository
         self._log = logging.getLogger("message_handler")
-        self._token_log = logger("OPEN_AI_TOKEN")
 
     async def _history(self, message, bot_user):
         messages = [
@@ -150,11 +148,11 @@ class AIMessageService:
             model=self._model,
             messages=messages,
         )
+        await self._record_usage(response, "文字聊天")
         answer = response.choices[0].message.content
         for member in message.channel.members:
             answer = answer.replace("@" + member.display_name, f"<@{member.id}>")
         await message.channel.send(answer)
-        self._record_usage(int(response.usage.total_tokens))
 
     async def welcome(self, member, channel) -> None:
         prompt = (
@@ -169,12 +167,12 @@ class AIMessageService:
             model=self._model,
             messages=[{"role": "system", "content": prompt}],
         )
+        await self._record_usage(response, "新成員歡迎")
         answer = response.choices[0].message.content.replace(
             member.name, f"<@{member.id}>"
         )
         await channel.send(answer)
-        self._record_usage(int(response.usage.total_tokens))
 
-    def _record_usage(self, tokens: int) -> None:
-        self._token_log.info(f"Tokens used: {tokens} = ${(tokens * 0.02 / 1000):.5f}")
-        self._repository.add_token_usage(tokens)
+    async def _record_usage(self, response, source) -> None:
+        usage = response.usage.model_dump() if response.usage is not None else None
+        await asyncio.to_thread(self._repository.api_usage.chat, response.model or self._model, usage, source)

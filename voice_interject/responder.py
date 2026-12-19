@@ -64,7 +64,7 @@ async def post(client, service, url, key, payload):
         raise ReplyError(f"{service} 連線失敗或逾時。") from None
 
 
-async def generate(client, key, model, lines, names, *, channel=None):
+async def generate(client, key, model, lines, names, *, channel=None, usage=None):
     dialogue = [{"name": names.get(u.user_id, "玩家"), "text": u.text} for u in lines]
     content = json.dumps(dialogue, ensure_ascii=False)
     if channel is not None:
@@ -79,7 +79,12 @@ async def generate(client, key, model, lines, names, *, channel=None):
         "store": False,
     })
     try:
-        result = json.loads(response.json()["choices"][0]["message"]["content"])
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError
+        if usage is not None:
+            await asyncio.to_thread(usage.chat, data.get("model") or model, data.get("usage"), "語音插嘴")
+        result = json.loads(data["choices"][0]["message"]["content"])
         if not isinstance(result["reply"], str):
             raise ValueError
         reply = " ".join(result["reply"].split())
@@ -93,8 +98,10 @@ async def generate(client, key, model, lines, names, *, channel=None):
     return reply
 
 
-async def synthesize(client, key, reference, reply):
+async def synthesize(client, key, reference, reply, *, usage=None):
     response = await post(client, "Fish Audio", TTS_URL, key, tts_payload(reply, reference))
+    if usage is not None:
+        await asyncio.to_thread(usage.tts, reply, "語音插嘴")
     if not response.content or len(response.content) > 2_000_000:
         raise ReplyError("Fish Audio 回傳的音訊長度異常。")
     return response.content
@@ -142,11 +149,11 @@ async def play(vc, pcm):
         vc.stop_playing()
 
 
-async def respond(vc, channel, lines, *, key, model, fish_key, reference):
+async def respond(vc, channel, lines, *, key, model, fish_key, reference, usage=None):
     names = {m.id: m.display_name for m in channel.members if not m.bot}
     async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
         try:
-            reply = await asyncio.wait_for(generate(client, key, model, lines, names, channel=channel), 12)
+            reply = await asyncio.wait_for(generate(client, key, model, lines, names, channel=channel, usage=usage), 12)
         except (ReplyError, asyncio.TimeoutError) as exc:
             activity.voice(channel, "Chat 回覆", str(exc) or "Chat 逾時。", "WARNING")
             reply = None
@@ -156,7 +163,7 @@ async def respond(vc, channel, lines, *, key, model, fish_key, reference):
         else:
             activity.voice(channel, "Chat 回覆", reply)
         try:
-            mp3 = await synthesize(client, fish_key, reference, reply)
+            mp3 = await synthesize(client, fish_key, reference, reply, usage=usage)
             activity.voice(channel, "TTS", f"Fish Audio 合成成功 · {len(mp3):,} bytes　{reply}")
             pcm = await decode(mp3)
             if not vc.is_connected() or vc.channel != channel or vc.is_listening():

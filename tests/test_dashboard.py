@@ -1,6 +1,7 @@
 import tempfile
 import time
 import unittest
+import logging
 from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -77,6 +78,32 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         rows = (await (await self.web.get(path, headers=self.auth)).get_json())["rows"]
         self.assertEqual([r["source"] for r in rows[-2:]], ["測試 / 測試區", "另一個 / 聊天"])
         self.assertNotIn("已離開", str(rows))
+
+    async def test_api_cost_summary_and_log(self):
+        usage = self.command.usage
+        api_log = logging.getLogger("api_usage")
+        with patch.object(api_log, "level", logging.INFO), patch.object(api_log, "handlers", []), \
+                patch.object(logging.getLogger(), "handlers", [activity]):
+            usage.chat("gpt-6-luna", {"prompt_tokens": 1000, "completion_tokens": 100}, "文字聊天")
+            usage.tts("你好", "語音插嘴")
+        data = await (await self.web.get("/api/voice/logs?guild=101", headers=self.auth)).get_json()
+        rows = {row["api"]: row for row in data["cost"]["rows"]}
+        self.assertEqual(rows["chat"]["calls"], 1)
+        self.assertEqual(rows["tts"]["metrics"]["utf8_bytes"], 6)
+        self.assertEqual(rows["stt"]["calls"], 0)
+        self.assertAlmostEqual(data["cost"]["total"], 0.00024)
+        self.assertEqual([r["api"] for r in data["rows"][-2:]], ["chat", "tts"])
+        self.assertIn("USD $0.00009000", data["rows"][-1]["text"])
+
+    async def test_fish_balance_requires_dashboard_auth(self):
+        result = {"balance": "12.50", "checked_at": 1234567890, "error": None}
+        with patch("voice_interject.dashboard.FishBalance.get", AsyncMock(return_value=result)) as balance:
+            self.assertEqual((await self.web.get("/api/voice/balance")).status_code, 401)
+            balance.assert_not_awaited()
+            response = await self.web.get("/api/voice/balance", headers=self.auth)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(await response.get_json(), result)
+            balance.assert_awaited_once_with(self.command.fish_key)
 
     def test_activity_cap(self):
         feed = Activity()

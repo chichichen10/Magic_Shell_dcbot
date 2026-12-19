@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>隨機插嘴 · 神奇海螺</title>
-  <link rel="stylesheet" href="/static/voice.css?v=3">
-  <script src="/static/voice.js?v=4" defer></script>
+  <link rel="stylesheet" href="/static/voice.css?v=5">
+  <script src="/static/voice.js?v=7" defer></script>
 </head>
 <body>
 <main>
@@ -74,6 +74,19 @@
     </fieldset>
   </form>
   <section class="card console" aria-label="即時日誌">
+    <div class="cost-panel" aria-label="本月 API 費用">
+      <div class="row">
+        <div><strong id="costLabel">本月 API 費用</strong><small id="costMonth"></small></div>
+        <strong id="costTotal">--</strong>
+      </div>
+      <div id="costRows"></div>
+      <small id="costNote">全 Bot · USD 估算</small>
+      <div class="row balance-row">
+        <div><strong>Fish Audio API 餘額</strong><small id="fishBalanceStatus">尚未取得</small></div>
+        <strong id="fishBalance">--</strong>
+      </div>
+    </div>
+    <hr>
     <div class="row"><strong>即時日誌</strong><small id="sync">連線中</small></div>
     <div class="row tools">
       <label for="scope">日誌範圍</label>
@@ -86,6 +99,10 @@
       <select id="filter" aria-label="篩選日誌">
         <option value="all">全部紀錄</option>
         <option value="voice">辨識、Chat 與 TTS</option>
+        <option value="api">全部 API 費用</option>
+        <option value="chat">OpenAI Chat 費用</option>
+        <option value="stt">OpenAI STT 費用</option>
+        <option value="tts">Fish Audio TTS 費用</option>
         <option value="errors">警告與錯誤</option>
       </select>
       <label><input type="checkbox" id="follow" checked>跟隨最新</label>

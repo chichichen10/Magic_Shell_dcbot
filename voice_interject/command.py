@@ -38,7 +38,7 @@ def humans(channel):
 
 class ListenCommand:
     def __init__(self, save_sample=None, *, api_key=None, model=None,
-                 fish_key=None, reference=None, chat_model=None):
+                 fish_key=None, reference=None, chat_model=None, usage=None):
         self.sessions = {}
         self.save_sample = save_sample
         self.api_key = api_key
@@ -46,6 +46,7 @@ class ListenCommand:
         self.fish_key = fish_key
         self.reference = reference
         self.chat_model = chat_model
+        self.usage = usage
 
     def busy(self, guild):
         session = guild and self.sessions.get(guild.id)
@@ -234,7 +235,7 @@ class ListenCommand:
             return "成員已變動，已取消轉錄。"
         lines, failed = [], 0
         if tracks:
-            task = transcribe(tracks, self.api_key, session.stopped, self.model or DEFAULT_MODEL)
+            task = transcribe(tracks, self.api_key, session.stopped, self.model or DEFAULT_MODEL, usage=self.usage)
             if session.reply:
                 try:
                     lines, failed = await asyncio.wait_for(task, 20 + max(0, session.listen_seconds - 8))
@@ -259,7 +260,7 @@ class ListenCommand:
                 return "成員已變動，已取消回覆。"
             return await respond(vc, session.channel, lines, key=self.api_key,
                                  model=self.chat_model or DEFAULT_CHAT, fish_key=self.fish_key,
-                                 reference=self.reference or DEFAULT_REFERENCE_ID)
+                                 reference=self.reference or DEFAULT_REFERENCE_ID, usage=self.usage)
         output = ["**8 秒語音逐字稿**（時間為估計開口秒數）"]
         if failed:
             output.append(f"有 {failed} 個片段轉錄失敗。")

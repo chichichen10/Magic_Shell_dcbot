@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import logging
 import time
@@ -6,6 +7,8 @@ from pathlib import Path
 
 from quart import jsonify, render_template, request
 
+from api_usage import ApiUsage
+from fish import FishBalance
 from .activity import activity
 from .command import humans
 from .scheduler import available_channels, permitted
@@ -29,12 +32,16 @@ class LocalStore:
 
 def mount(app, scheduler, *, token=None, local=False):
     logging.getLogger().addHandler(activity)
+    if scheduler.command.usage is None:
+        scheduler.command.usage = ApiUsage(scheduler.store)
+    fish_balance = FishBalance()
 
     @app.get("/voice")
     async def voice_page():
         return await render_template("voice.html", local=local)
 
     @app.get("/api/voice/logs")
+    @app.get("/api/voice/balance")
     @app.route("/api/voice", methods=["GET", "PUT"])
     async def voice_api():
         if local:
@@ -47,6 +54,10 @@ def mount(app, scheduler, *, token=None, local=False):
             supplied = request.headers.get("Authorization", "")
             if not hmac.compare_digest(supplied.encode(), f"Bearer {token}".encode()):
                 return jsonify(error="管理密碼不正確。"), 401
+        if request.path == "/api/voice/balance":
+            response = jsonify(await fish_balance.get(scheduler.command.fish_key))
+            response.headers["Cache-Control"] = "no-store"
+            return response
         if not scheduler.client.is_ready():
             return jsonify(error="機器人正在連線，請稍後重新整理。"), 503
         guilds = {str(g.id): g for g in scheduler.client.guilds if not g.unavailable}
@@ -63,7 +74,12 @@ def mount(app, scheduler, *, token=None, local=False):
             if scope not in ("guild", "all"):
                 return jsonify(error="日誌範圍錯誤。"), 400
             allowed = {g.id for g in guilds.values()} if scope == "all" else None
-            response = jsonify(activity.read(guild.id, request.args.get("after"), all_guilds=allowed))
+            data = activity.read(guild.id, request.args.get("after"), all_guilds=allowed)
+            try:
+                data["cost"] = await asyncio.to_thread(scheduler.command.usage.summary)
+            except Exception:
+                data["cost"] = None
+            response = jsonify(data)
             response.headers["Cache-Control"] = "no-store"
             return response
         if request.method == "PUT":

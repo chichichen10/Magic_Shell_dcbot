@@ -37,7 +37,7 @@ class TranscriptionTests(unittest.IsolatedAsyncioTestCase):
         active = 0
         peak = 0
 
-        async def request(client, clip, model):
+        async def request(client, clip, model, *, usage=None):
             nonlocal active, peak
             active += 1
             peak = max(peak, active)

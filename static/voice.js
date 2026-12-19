@@ -77,6 +77,7 @@ function render(data) {
   el("workspace").hidden = false;
   if (changed) resetLogs();
   if (el("unlock")) el("unlock").hidden = true;
+  syncBalance();
 }
 async function load(id, changes, silent = false) {
   if (!silent) {
@@ -142,10 +143,73 @@ el("settings").onsubmit = event => {
     listen_seconds: el("listenSeconds").valueAsNumber});
 };
 const feed = el("log");
+const usd = amount => "$" + amount.toFixed(8);
+const quantity = value => value.toLocaleString("zh-TW", {maximumFractionDigits: 2});
+let balanceFetching = false;
+async function syncBalance() {
+  if (!guild || balanceFetching || document.hidden) return;
+  balanceFetching = true;
+  const headers = {"X-Voice-Dashboard": "1"};
+  if (password) headers.Authorization = "Bearer " + password;
+  try {
+    const res = await fetch("/api/voice/balance", {headers, cache: "no-store", signal: AbortSignal.timeout(10000)});
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    const amount = data.balance === null ? null : Number(data.balance);
+    el("fishBalance").textContent = amount !== null && Number.isFinite(amount) ?
+      "$" + amount.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 6}) : "--";
+    const errors = {not_configured: "未設定 API 金鑰", unauthorized: "API 金鑰無法查詢餘額",
+      rate_limited: "查詢頻率受限，稍後重試", unavailable: "暫時無法取得餘額"};
+    const updated = data.checked_at ? "上次更新 " + taipei.format(data.checked_at) : "尚未取得";
+    el("fishBalanceStatus").textContent = data.error ? (errors[data.error] || "暫時無法取得餘額") +
+      (data.checked_at ? " · " + updated : "") : updated + " · 每 60 秒查詢";
+  } catch {
+    el("fishBalanceStatus").textContent = "暫時無法同步，稍後重試";
+  } finally {
+    balanceFetching = false;
+  }
+}
+setInterval(syncBalance, 60000);
+document.addEventListener("visibilitychange", syncBalance);
+function renderCost(cost) {
+  if (!cost) {
+    el("costNote").textContent = "暫時無法同步費用，將自動重試。";
+    return;
+  }
+  el("costMonth").textContent = cost.month + " · 台灣時間";
+  el("costTotal").textContent = usd(cost.total);
+  const labels = {input_tokens: "輸入 tokens", cached_tokens: "快取 tokens", output_tokens: "輸出 tokens",
+    tokens: "tokens", audio_seconds: "秒", utf8_bytes: "UTF-8 bytes"};
+  el("costRows").replaceChildren(...cost.rows.map(row => {
+    const line = document.createElement("div");
+    line.className = "row cost-row";
+    const info = document.createElement("div");
+    const name = document.createElement("span");
+    name.textContent = row.label;
+    const usage = document.createElement("small");
+    const parts = Object.entries(row.metrics).map(([key, value]) => quantity(value) + " " + labels[key]);
+    if (row.calls !== null) parts.unshift(quantity(row.calls) + " 次");
+    if (row.unpriced) parts.push(row.unpriced + " 次費用未知");
+    usage.textContent = parts.join(" · ");
+    const price = document.createElement("strong");
+    price.textContent = row.cost === null || (row.calls > 0 && row.unpriced === row.calls) ?
+      "待核對" : usd(row.cost);
+    info.append(name, usage);
+    line.append(info, price);
+    return line;
+  }));
+  const hasLegacy = cost.rows.some(row => row.api === "legacy");
+  el("costLabel").textContent = hasLegacy || cost.unpriced ? "本月已估算 API 費用" : "本月 API 費用";
+  el("costNote").textContent = "全 Bot · USD 估算" +
+    (hasLegacy ? " · 舊紀錄只有總 tokens，費用待核對" : "") +
+    (cost.unpriced ? " · 有 " + cost.unpriced + " 次費用未知" : "");
+}
 function filterLogs() {
   const mode = el("filter").value;
   for (const row of feed.children) {
-    row.hidden = mode !== "all" && !row.classList.contains(mode === "errors" ? "alert" : "voice");
+    row.hidden = mode !== "all" && !(mode === "errors" ? row.classList.contains("alert") :
+      mode === "voice" ? row.classList.contains("voice") :
+      mode === "api" ? row.classList.contains("api") : row.dataset.api === mode);
   }
   if (el("follow").checked) feed.scrollTop = feed.scrollHeight;
 }
@@ -176,6 +240,7 @@ async function syncLogs() {
     if (!res.ok) throw new Error();
     const data = await res.json();
     if (current !== logVersion) return;
+    renderCost(data.cost);
     if (data.reset) feed.replaceChildren();
     const ids = new Set(data.ids);
     for (const item of [...feed.children]) {
@@ -185,6 +250,8 @@ async function syncLogs() {
       const item = document.createElement("article");
       item.dataset.id = entry.id;
       item.classList.toggle("voice", entry.voice);
+      item.classList.toggle("api", Boolean(entry.api));
+      item.dataset.api = entry.api || "";
       item.classList.toggle("alert", ["WARNING", "ERROR", "CRITICAL"].includes(entry.level));
       const heading = document.createElement("b");
       heading.textContent = [taipei.format(entry.at), entry.source, entry.stage, entry.level].filter(Boolean).join(" · ");
