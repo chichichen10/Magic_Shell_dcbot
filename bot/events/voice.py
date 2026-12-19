@@ -144,7 +144,8 @@ class VoiceEventHandler:
         bye.export(output_file, format="mp3")
 
 
-def register_voice_events(client, handler: VoiceEventHandler) -> None:
+def register_voice_events(client, handler: VoiceEventHandler, listen) -> None:
     @client.event
     async def on_voice_state_update(member, before, after):
+        await listen.voice_changed(member, before, after)
         await handler.handle(member, before, after)

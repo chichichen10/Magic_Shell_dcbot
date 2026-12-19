@@ -5,6 +5,7 @@ import discord
 
 from config import Settings
 from state import BotState
+from voice_interject.connection import PlaybackClient
 
 
 HELP_MESSAGE = """
@@ -41,7 +42,7 @@ async def _play_short_clip(message, filename: str) -> None:
         return
     voice_channel = user.voice.channel
     try:
-        voice_client = await voice_channel.connect()
+        voice_client = await voice_channel.connect(cls=PlaybackClient)
         await asyncio.sleep(0.5)
         voice_client.play(discord.FFmpegPCMAudio(filename), after=None)
         voice_client.source.volume = 10.0

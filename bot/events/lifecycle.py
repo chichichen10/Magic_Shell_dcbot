@@ -13,6 +13,7 @@ def register_lifecycle_events(
     assets: AssetPaths,
     voice_handler,
     running_lock,
+    listen,
 ) -> None:
     log = logger()
 
@@ -27,6 +28,7 @@ def register_lifecycle_events(
 
     @client.event
     async def on_disconnect():
+        listen.stop_all()
         log.err("Gateway disconnected")
 
     @client.event
