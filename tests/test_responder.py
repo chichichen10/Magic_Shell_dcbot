@@ -51,7 +51,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
             {"name": "小明", "fragments": [{"start_ms": 500, "text": "直接開"}]},
             {"name": "玩家", "fragments": [{"start_ms": 900, "text": "外送"}]},
         ])
-        self.assertEqual(len(reply), 90)
+        self.assertEqual(len(reply), responder.MAX_CHARS)
 
     async def test_empty_capture_speaks_before_disconnect(self):
         self.channel.id = 123
@@ -71,10 +71,9 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
         self.vc.disconnect.assert_awaited_once_with(force=True)
         self.assertIn("已回話", result)
 
-    async def test_empty_partial_and_failed_transcription_still_speak(self):
+    async def test_no_transcript_still_uses_icebreaker(self):
         for stt, chat, pool in [
             (([], 0), None, responder.ICEBREAKERS),
-            ((self.lines, 1), responder.ReplyError("Chat 失敗"), responder.ASIDES),
             (TranscriptionError("轉錄失敗"), asyncio.TimeoutError(), responder.ICEBREAKERS),
         ]:
             with self.subTest(stt=stt), \
@@ -86,6 +85,20 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
                 await self.cmd.transcript(self.session, {42: (b"wav", 1)}, self.vc)
                 self.assertIn(synth.await_args.args[-1], pool)
                 play.assert_awaited_once()
+
+    async def test_fragments_without_a_reply_skip_tts(self):
+        lines = [Utterance(42, 100, "欸那個")]
+        response = Mock()
+        response.json.return_value = {"choices": [{"message": {"content": '{"reply":""}'}}]}
+        for result in [response, responder.ReplyError("Chat 失敗")]:
+            with self.subTest(result=result), \
+                    patch("voice_interject.transcriber.transcribe", return_value=(lines, 1)), \
+                    patch.object(responder, "post", side_effect=[result]), \
+                    patch.object(responder, "synthesize") as synth:
+                status = await self.cmd.transcript(self.session, {42: (b"wav", 1)}, self.vc)
+                self.assertIn("略過插話", status)
+                synth.assert_not_awaited()
+                self.vc.play.assert_not_called()
 
     async def test_cancelled_capture_never_falls_back(self):
         self.session.stop()
