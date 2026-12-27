@@ -84,6 +84,21 @@ class AudioTests(unittest.TestCase):
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
+    def test_speaker_leaves_between_windows(self):
+        vc = Obj(_reader=None, _id_to_ssrc={7: 33}, _ssrc_to_id={33: 7})
+        listener.ReceiveClient._remove_ssrc(vc, user_id=7)
+        self.assertEqual((vc._id_to_ssrc, vc._ssrc_to_id), ({}, {}))
+
+    async def test_resident_releases_reader_without_disconnecting(self):
+        vc = Mock(channel=self.channel, _reader=None, disconnect=AsyncMock())
+        with patch.object(listener.voice_recv_dave, "listen") as start, \
+                patch.object(listener.voice_recv_dave, "release_reader") as release:
+            for _ in range(2):
+                await listener.capture(self.channel, {1}, asyncio.Event(), seconds=0, resident=vc)
+            self.assertEqual(start.await_count, 2)
+            self.assertEqual(release.await_count, 2)
+            vc.disconnect.assert_not_awaited()
+
     async def test_waits_for_dave_before_recording(self):
         state = Obj(can_encrypt=False)
         waiting = asyncio.create_task(listener.wait_for_dave(Obj(_connection=state), asyncio.Event()))

@@ -6,7 +6,7 @@ import os
 import discord
 import youtube_dl
 
-from voice_interject.connection import PlaybackClient
+from voice_interject.connection import PlaybackClient, playback_connection
 
 log = logging.getLogger("bot.audio")
 # Start sending packets before the first syllable while Discord announces
@@ -36,6 +36,9 @@ class AudioPlayer:
         return self.is_playing or bool(self._queue)
 
     def add(self, filename, voice_channel) -> None:
+        vc = getattr(getattr(voice_channel, "guild", None), "voice_client", None)
+        if getattr(vc, "resident_id", None) and vc.channel != voice_channel:
+            return
         self._queue.append(QueuedAudio(str(filename), voice_channel))
 
     def clear(self) -> None:
@@ -64,8 +67,7 @@ class AudioPlayer:
             self.is_playing = False
 
     async def _play_channel(self, channel):
-        voice_client = await channel.connect(cls=PlaybackClient)
-        try:
+        async with playback_connection(channel) as voice_client:
             while self._queue and self._queue[0].voice_channel == channel:
                 await voice_client.wait_for_playback(channel)
                 if not self._queue or self._queue[0].voice_channel != channel:
@@ -77,8 +79,6 @@ class AudioPlayer:
                     log.exception("Greeting clip failed in channel %s", channel.id)
                 # Allow the final packets to drain before leaving or speaking again.
                 await asyncio.sleep(0.4)
-        finally:
-            await voice_client.disconnect()
 
     @staticmethod
     async def _play_clip(voice_client, filename):

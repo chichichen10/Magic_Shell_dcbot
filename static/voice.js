@@ -14,6 +14,11 @@ function countdown() {
   el("countdown").textContent = left ? parts.map(n => String(n).padStart(2, "0")).join(":") : "檢查中";
 }
 function schedule(data) {
+  el("residentStatus").textContent = data.resident || "";
+  for (const c of data.channels) {
+    const info = el("people-" + c.id);
+    if (info) info.textContent = c.people + " 人" + (c.permitted ? "" : " · 權限不足");
+  }
   nextAt = data.next_at;
   el("nextTime").textContent = data.running ? "本輪進行中" :
     nextAt == null ? "尚未排程" : taipei.format(nextAt);
@@ -36,13 +41,14 @@ function showRange(low, high, scale) {
 }
 const seconds = id => Math.round(el(id).valueAsNumber * unit);
 el("unit").onchange = () => showRange(seconds("low"), seconds("high"), Number(el("unit").value));
-const selected = () => [...document.querySelectorAll("#channels input:checked")].map(c => c.value);
+const selected = (kind = "allowed") =>
+  [...document.querySelectorAll("#channels input." + kind + ":checked")].map(c => c.value);
 function message(text, error = false) {
   el("message").textContent = text;
   el("message").classList.toggle("error", error);
 }
 function count() {
-  el("count").textContent = "已選 " + selected().length + " 個";
+  el("count").textContent = "插嘴 " + selected().length + " · 常駐 " + selected("resident").length;
 }
 function render(data) {
   const changed = guild !== data.guild;
@@ -54,22 +60,38 @@ function render(data) {
   el("minimum").value = cfg.minimum;
   el("listenSeconds").value = cfg.listen_seconds;
   showRange(cfg.min_seconds, cfg.max_seconds, cfg.min_seconds % 60 || cfg.max_seconds % 60 ? 1 : 60);
-  schedule(data);
   el("channels").replaceChildren();
   for (const c of data.channels) {
-    const row = document.createElement("label");
+    const row = document.createElement("div");
     row.className = "channel";
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.value = c.id;
-    box.checked = cfg.channels.includes(c.id);
     const label = document.createElement("span");
     label.textContent = [c.category, c.name].filter(Boolean).join(" / ");
     const info = document.createElement("small");
-    info.textContent = c.people + " 人" + (c.permitted ? "" : " · 權限不足，將跳過");
-    row.append(box, label, info);
+    info.id = "people-" + c.id;
+    label.append(info);
+    row.append(label);
+    function toggle(kind, title, checked) {
+      const field = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.className = kind;
+      input.value = c.id;
+      input.checked = checked;
+      input.setAttribute("aria-label", c.name + " " + title);
+      field.append(input, title);
+      row.append(field);
+      return input;
+    }
+    const allowed = toggle("allowed", "插嘴", cfg.channels.includes(c.id));
+    const resident = toggle("resident", "常駐", cfg.resident_channels.includes(c.id));
+    resident.disabled = !allowed.checked;
+    allowed.oninput = () => {
+      resident.disabled = !allowed.checked;
+      if (!allowed.checked) resident.checked = false;
+    };
     el("channels").append(row);
   }
+  schedule(data);
   if (!data.channels.length) el("channels").textContent = "沒有可選的語音頻道";
   count();
   dirty = false;
@@ -140,7 +162,7 @@ el("settings").onsubmit = event => {
   const min_seconds = seconds("low"), max_seconds = seconds("high");
   if (min_seconds > max_seconds) return message("最短間隔不得大於最長間隔。", true);
   load(guild, {enabled, channels, minimum: el("minimum").valueAsNumber, min_seconds, max_seconds,
-    listen_seconds: el("listenSeconds").valueAsNumber});
+    resident_channels: selected("resident"), listen_seconds: el("listenSeconds").valueAsNumber});
 };
 const feed = el("log");
 const usd = amount => "$" + amount.toFixed(8);

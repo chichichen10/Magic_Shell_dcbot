@@ -22,9 +22,12 @@ input[type=checkbox] { accent-color: #007464; width: 20px; height: 20px; flex-sh
 button { cursor: pointer; font-weight: 600; background: #007464; color: white; border-color: transparent; white-space: nowrap; padding-inline: 18px; }
 button.secondary { background: white; color: #006857; border-color: #bcd0cb; }
 button:hover { filter: brightness(.94); }
-.channel { cursor: pointer; padding: 13px 0; border-top: 1px solid #e4ecea; }
+.channel { padding: 13px 0; border-top: 1px solid #e4ecea; }
 .channel span { flex: 1; overflow-wrap: anywhere; }
-.channel small { text-align: right; }
+.channel small { display: block; font-weight: 400; }
+.channel label { cursor: pointer; display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+.channel label:has(:disabled) { opacity: .5; cursor: default; }
+.channel label:has(:checked) { color: #007464; }
 .channel:has(:checked) span { font-weight: 650; color: #007464; }
 #channels { margin-top: 16px; }
 #message { margin: 0 0 12px; color: #006957; }

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import discord
 
 from .activity import activity
+from .connection import resident_client
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ class Session:
     stt: bool = False
     reply: bool = False
     automatic: bool = False
+    using_resident: bool = False
     listen_seconds: int = 8
     agreed: set[int] = field(default_factory=set)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
@@ -60,7 +62,8 @@ class ListenCommand:
         """Use the same guild reservation and cancellation path as manual tests."""
         guild = channel.guild
         speakers = humans(channel)
-        if (guild.id in self.sessions or guild.voice_client or len(speakers) < minimum
+        if (guild.id in self.sessions or (guild.voice_client and not resident_client(channel))
+                or len(speakers) < minimum
                 or not self.api_key or not self.fish_key):
             return "略過本輪"
         session = Session(channel, channel.id, speakers, reply=True, automatic=True,
@@ -78,7 +81,7 @@ class ListenCommand:
             return
         if member == member.guild.me:
             # Normal disconnect also emits this event before capture returns.
-            if after.channel is not None and after.channel != session.channel:
+            if after.channel != session.channel and (after.channel is not None or session.using_resident):
                 session.stop()
             return
         if not member.bot and session.channel in (before.channel, after.channel):
@@ -114,7 +117,7 @@ class ListenCommand:
             await text.send("請先在主機設定 FISH_AUDIO_API_KEY。")
         elif not isinstance(channel, discord.VoiceChannel) or channel == guild.afk_channel:
             await text.send("請先加入一般語音頻道。")
-        elif session or guild.voice_client:
+        elif session or (guild.voice_client and not resident_client(channel)):
             await text.send("目前有語音任務，請稍後再試。")
         elif not channel.permissions_for(guild.me).connect:
             await text.send("我沒有加入該頻道的權限。")
@@ -165,7 +168,8 @@ class ListenCommand:
         channel = session.channel
         # Keep playback and chat usable even if the optional receiver fails to load.
         from .listener import JoinUnavailable, capture
-        if channel.guild.voice_client:
+        resident = resident_client(channel)
+        if channel.guild.voice_client and (not resident or resident.audio_lock.locked()):
             return "目前有語音任務，測試已取消。"
         session.active = True
         async def ready():
@@ -178,6 +182,10 @@ class ListenCommand:
             result = await self.transcript(session, tracks, vc)
 
         options = {"on_captured": on_captured} if session.reply else {}
+        if resident:
+            session.using_resident = True
+            options["resident"] = resident
+            await resident.audio_lock.acquire()
         if session.automatic:
             options["seconds"] = session.listen_seconds
         extra = max(0, session.listen_seconds - 8)
@@ -188,6 +196,8 @@ class ListenCommand:
         except JoinUnavailable as exc:
             return str(exc)
         finally:
+            if resident:
+                resident.audio_lock.release()
             session.active = False
             session.released.set()
         if session.stopped.is_set():

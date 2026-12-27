@@ -90,11 +90,13 @@ def mount(app, scheduler, *, token=None, local=False):
         cfg = await scheduler.load(guild)
         session = scheduler.command.sessions.get(guild.id)
         running = bool(session and session.automatic)
+        resident = scheduler.residents.get(guild.id)
         deadline = None if running else scheduler.deadlines.get(guild.id)
         remaining = max(0, deadline - time.monotonic()) if deadline is not None else None
         response = jsonify(
             guilds=[{"id": i, "name": g.name} for i, g in guilds.items()],
             guild=gid, settings=asdict(cfg), last=scheduler.results.get(guild.id),
+            resident=resident.status(cfg, session) if resident else None,
             running=running, next_in=round(remaining) if remaining is not None else None,
             next_at=None if running else scheduler.next_at.get(guild.id),
             channels=[{"id": str(c.id), "name": c.name, "category": getattr(c.category, "name", ""),

@@ -7,6 +7,8 @@ import time
 from dataclasses import asdict, dataclass
 
 from .command import humans
+from .connection import resident_client
+from .resident import Resident
 
 log = logging.getLogger(__name__)
 
@@ -19,6 +21,7 @@ class Settings:
     min_seconds: int = 180
     max_seconds: int = 420
     listen_seconds: int = 15
+    resident_channels: tuple[str, ...] = ()
 
     @classmethod
     def parse(cls, data):
@@ -38,7 +41,11 @@ class Settings:
         duration = data.get("listen_seconds", 8)
         if type(duration) is not int or not 1 <= duration <= 60:
             raise ValueError("收音時間須為 1 至 60 秒的整數。")
-        return cls(data["enabled"], minimum, tuple(dict.fromkeys(ids)), low, high, duration)
+        residents = data.get("resident_channels", [])
+        if not isinstance(residents, list) or any(i not in ids for i in residents):
+            raise ValueError("常駐頻道必須先允許自動插嘴。")
+        return cls(data["enabled"], minimum, tuple(dict.fromkeys(ids)), low, high, duration,
+                   tuple(dict.fromkeys(residents)))
 
 
 def available_channels(guild):
@@ -57,6 +64,7 @@ class Scheduler:
         self.deadlines = {}
         self.next_at = {}
         self.results = {}
+        self.residents = {}
         self.lock = asyncio.Lock()
 
     def schedule(self, guild_id, settings):
@@ -93,15 +101,43 @@ class Scheduler:
             self.results.pop(guild.id, None)
 
     def eligible(self, guild, settings):
-        if (not settings.enabled or self.busy() or guild.voice_client or guild.unavailable
+        if (not settings.enabled or self.busy() or guild.unavailable
                 or guild.id in self.command.sessions or not self.client.is_ready()):
             return []
+        resident = self.residents.get(guild.id)
+        if resident and resident.vc:
+            c = resident.channel
+            if (str(c.id) in settings.resident_channels and resident_client(c) is resident.vc
+                    and not resident.vc.audio_lock.locked() and permitted(c)
+                    and len(humans(c)) >= settings.minimum):
+                return [c]
+            return []
+        if guild.voice_client:
+            return []
         return [c for c in available_channels(guild)
-                if str(c.id) in settings.channels and permitted(c)
+                if str(c.id) in settings.channels and str(c.id) not in settings.resident_channels and permitted(c)
                 and len(humans(c)) >= settings.minimum]
 
     async def tick(self, guild):
         settings = await self.load(guild)
+        if guild.unavailable or not self.client.is_ready():
+            return
+        if settings.resident_channels or guild.id in self.residents:
+            resident = self.residents.setdefault(guild.id, Resident())
+            channels = [c for c in available_channels(guild)
+                        if settings.enabled and str(c.id) in settings.resident_channels and permitted(c)]
+            previous = resident.vc
+            can_join = (not guild.voice_client and not self.busy() and guild.id not in self.command.sessions
+                        and self.command.api_key and self.command.fish_key)
+            await resident.reconcile(channels, settings.minimum, can_join)
+            if self.settings.get(guild.id) is not settings:
+                current = self.settings[guild.id]
+                if resident.vc and (not current.enabled or str(resident.channel.id) not in current.resident_channels):
+                    await resident.leave()
+                return
+            if resident.vc and previous is None:
+                self.schedule(guild.id, settings)
+                return
         if not settings.enabled or time.monotonic() < self.deadlines[guild.id]:
             return
         try:
@@ -114,16 +150,32 @@ class Scheduler:
         except Exception:
             log.exception("Automatic voice reply failed")
             result = "本輪失敗，請查看主機日誌。"
+            # A failed DAVE session or reader may appear connected but never recover.
+            resident = self.residents.get(guild.id)
+            if resident and resident.vc:
+                await resident.leave()
         if self.settings.get(guild.id) is settings:
             self.results[guild.id] = result
             self.schedule(guild.id, settings)
 
+    async def _check(self, guild):
+        try:
+            await self.tick(guild)
+        except Exception:
+            log.exception("Automatic voice check failed for %s", guild.id)
+
     async def run(self):
-        while True:
-            await self.client.wait_until_ready()
-            for guild in self.client.guilds:
-                try:
-                    await self.tick(guild)
-                except Exception:
-                    log.exception("Could not load automatic voice settings for %s", guild.id)
-            await asyncio.sleep(1)
+        # A long recording in one guild must not delay another guild's disconnect.
+        tasks = {}
+        try:
+            while True:
+                await self.client.wait_until_ready()
+                for guild in self.client.guilds:
+                    if guild.id not in tasks or tasks[guild.id].done():
+                        tasks[guild.id] = asyncio.create_task(self._check(guild))
+                await asyncio.sleep(1)
+        finally:
+            for task in tasks.values():
+                task.cancel()
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
+            await asyncio.gather(*(r.leave() for r in self.residents.values()), return_exceptions=True)

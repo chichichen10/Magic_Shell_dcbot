@@ -42,7 +42,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.web.get("/api/voice")).status_code, 401)
         self.assertEqual((await self.web.put("/api/voice?guild=101", json=self.config)).status_code, 401)
         data = await (await self.web.get("/api/voice", headers=self.auth)).get_json()
-        self.assertEqual(data["settings"], dict(enabled=False, channels=[], minimum=2,
+        self.assertEqual(data["settings"], dict(enabled=False, channels=[], resident_channels=[], minimum=2,
                                                 min_seconds=180, max_seconds=420, listen_seconds=15))
         self.assertIsNone(data["next_at"])
         self.assertEqual(data["channels"][0]["people"], 1)
@@ -117,12 +117,90 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         res = await self.web.put("/api/voice?guild=101", headers=self.auth, json=self.config)
         self.assertEqual(res.status_code, 200)
         data = await res.get_json()
-        self.assertEqual(data["settings"], self.config)
+        self.assertEqual(data["settings"], self.config | dict(resident_channels=[]))
         self.assertTrue(179 <= data["next_in"] <= 420)
         restarted = Scheduler(self.client, self.command, self.store)
         self.assertEqual((await restarted.load(self.guild)).minimum, 1)
         self.assertEqual((await restarted.load(self.guild)).listen_seconds, 30)
         self.assertFalse((await restarted.load(self.other)).enabled)
+
+    async def test_resident_allowlist_and_restart(self):
+        path = "/api/voice?guild=101"
+        for ids in [["999"], [self.channel.id], "987654321012345678", None]:
+            res = await self.web.put(path, headers=self.auth, json=self.config | dict(resident_channels=ids))
+            self.assertEqual(res.status_code, 400)
+        cfg = self.config | dict(resident_channels=self.config["channels"])
+        res = await self.web.put(path, headers=self.auth, json=cfg)
+        self.assertEqual((await res.get_json())["settings"], cfg)
+        restarted = Scheduler(self.client, self.command, self.store)
+        self.assertEqual((await restarted.load(self.guild)).resident_channels, (str(self.channel.id),))
+
+    async def join_resident(self):
+        vc = Obj(channel=self.channel, is_connected=Mock(return_value=True),
+                 is_listening=Mock(return_value=False), is_playing=Mock(return_value=False),
+                 disconnect=AsyncMock(side_effect=lambda **kw: setattr(self.guild, "voice_client", None)))
+
+        async def connect(**kw):
+            self.guild.voice_client = vc
+            return vc
+
+        self.channel.connect = AsyncMock(side_effect=connect)
+        self.config["resident_channels"] = self.config["channels"].copy()
+        await self.scheduler.save(self.guild, self.config)
+        await self.scheduler.tick(self.guild)
+        self.assertIs(self.scheduler.residents[101].vc, vc)
+        return vc
+
+    async def test_resident_waits_and_reuses_connection(self):
+        from voice_interject.connection import playback_connection
+        with patch("voice_interject.listener.capture", return_value={}) as capture:
+            vc = await self.join_resident()
+            capture.assert_not_called()
+            data = await (await self.web.get("/api/voice", headers=self.auth)).get_json()
+            self.assertIn("待機", data["resident"])
+            async with playback_connection(self.channel) as borrowed:
+                self.assertIs(borrowed, vc)
+                self.assertFalse(self.scheduler.eligible(self.guild, await self.scheduler.load(self.guild)))
+            for _ in range(2):
+                self.scheduler.deadlines[101] = 0
+                await self.scheduler.tick(self.guild)
+                self.assertIs(capture.await_args.kwargs["resident"], vc)
+                self.assertEqual(capture.await_args.kwargs["seconds"], 30)
+                self.assertFalse(vc.audio_lock.locked())
+            self.assertEqual(capture.await_count, 2)
+            self.channel.connect.assert_awaited_once()
+            vc.disconnect.assert_not_awaited()
+            await self.scheduler.save(self.guild, self.config | dict(resident_channels=[]))
+            await self.scheduler.tick(self.guild)
+            vc.disconnect.assert_awaited_once()
+
+    async def test_resident_stays_until_empty_grace_expires(self):
+        vc = await self.join_resident()
+        room = Obj(**(vars(self.channel) | dict(id=55, members=[Obj(id=3, bot=False)])))
+        self.guild.voice_channels.append(room)
+        await self.scheduler.save(self.guild, self.config | dict(channels=[str(self.channel.id), "55"],
+                                                                resident_channels=[str(self.channel.id), "55"]))
+        self.channel.members.clear()
+        self.scheduler.deadlines[101] = 0
+        self.command.automatic_reply = AsyncMock()
+        await self.scheduler.tick(self.guild)
+        self.command.automatic_reply.assert_not_called()
+        vc.disconnect.assert_not_awaited()
+        self.scheduler.residents[101].empty_since -= 61
+        await self.scheduler.tick(self.guild)
+        vc.disconnect.assert_awaited_once()
+
+    async def test_resident_reconnect_and_permission_loss(self):
+        vc = await self.join_resident()
+        self.guild.voice_client = None
+        await self.scheduler.tick(self.guild)
+        self.assertIsNone(self.scheduler.residents[101].vc)
+        self.scheduler.residents[101].retry_at = 0
+        await self.scheduler.tick(self.guild)
+        self.assertEqual(self.channel.connect.await_count, 2)
+        self.channel.permissions_for.return_value.speak = False
+        await self.scheduler.tick(self.guild)
+        vc.disconnect.assert_awaited_once()
 
     async def test_invalid_config(self):
         for invalid in [dict(minimum=0), dict(minimum=True), dict(minimum=1.5),

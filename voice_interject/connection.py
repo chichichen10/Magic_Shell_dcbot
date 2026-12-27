@@ -1,5 +1,6 @@
 """Bridge discord.py 2.7.1's voice handshake to davey 0.2's explicit transitions."""
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 
 import discord
@@ -7,6 +8,30 @@ from discord.gateway import DiscordVoiceWebSocket
 from discord.voice_state import ConnectionFlowState, VoiceConnectionState
 
 log = logging.getLogger(__name__)
+
+
+def resident_client(channel):
+    vc = getattr(getattr(channel, "guild", None), "voice_client", None)
+    if (vc is not None and getattr(vc, "resident_id", None) == channel.id
+            and vc.channel == channel and vc.is_connected()):
+        return vc
+    return None
+
+
+@asynccontextmanager
+async def playback_connection(channel):
+    vc = resident_client(channel)
+    if vc is not None:
+        async with vc.audio_lock:
+            if resident_client(channel) is not vc:
+                raise discord.ClientException("Resident connection changed")
+            yield vc
+        return
+    vc = await channel.connect(cls=PlaybackClient)
+    try:
+        yield vc
+    finally:
+        await vc.disconnect()
 
 
 class DaveWebSocket(DiscordVoiceWebSocket):

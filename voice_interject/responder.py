@@ -181,4 +181,4 @@ async def respond(vc, channel, lines, *, key, model, fish_key, reference, usage=
             raise
     activity.voice(channel, "TTS", f"播放完成 · {len(pcm) / 192000:.2f} 秒　{reply}")
     log.info("Voice reply playback complete (%d characters)", len(reply))
-    return "海螺已回話並離開。"
+    return "海螺已回話。"

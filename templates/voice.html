@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>隨機插嘴 · 神奇海螺</title>
-  <link rel="stylesheet" href="/static/voice.css?v=5">
-  <script src="/static/voice.js?v=7" defer></script>
+  <link rel="stylesheet" href="/static/voice.css?v=6">
+  <script src="/static/voice.js?v=8" defer></script>
 </head>
 <body>
 <main>
@@ -31,15 +31,16 @@
       </div>
       <section class="card schedule">
         <div class="row">
-          <div><small>下次預計進入（台灣時間）</small><strong id="nextTime">尚未排程</strong></div>
+          <div><small>下次排程（台灣時間）</small><strong id="nextTime">尚未排程</strong></div>
           <div><small>倒數</small><strong id="countdown">--:--</strong></div>
         </div>
+        <p id="residentStatus"></p>
         <p id="lastRun"></p>
       </section>
       <section class="card">
         <label class="row"><strong>啟用自動插嘴</strong>
           <input id="enabled" type="checkbox" role="switch"></label>
-        <p>到點後隨機挑一個符合條件的頻道。人數不足或語音忙碌時跳過本輪。</p>
+        <p>常駐時只在該頻道插嘴，否則到點隨機挑選一般插嘴頻道。人數不足或語音忙碌時跳過本輪。</p>
         <hr>
         <div class="row">
           <label for="listenSeconds"><strong>每次收音時間</strong></label>
@@ -64,8 +65,9 @@
         <p>每個頻道分開計算，不含機器人。設為 1 就能單人測試。</p>
       </section>
       <section class="card">
-        <div class="row"><strong>允許進入的語音頻道</strong><small id="count"></small></div>
-        <p>只會進入勾選的頻道。人數以最近一次重新整理為準。</p>
+        <div class="row"><strong>語音頻道</strong><small id="count"></small></div>
+        <p>勾選「插嘴」後可開啟「常駐」。人數達標就加入，僅在排程到點時收音。空房 60 秒後離開。</p>
+        <p>每個伺服器同時只常駐一個頻道。若多個頻道同時達標，優先加入列表中第一個。取消常駐並儲存即可離開。</p>
         <div id="channels"></div>
       </section>
       <aside>請先告知頻道成員並取得同意。啟用後不會逐次詢問，人聲片段和暱稱會送往 OpenAI，

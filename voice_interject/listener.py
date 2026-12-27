@@ -12,12 +12,22 @@ from discord.ext import voice_recv
 from discord.ext.voice_recv.gateway import hook
 
 from .activity import activity
-from .connection import DaveState
+from .connection import DaveState, PlaybackClient
 
 RETRY_DELAY = 2
 
 
 class ReceiveClient(voice_recv.VoiceRecvClient):
+    wait_for_playback = PlaybackClient.wait_for_playback
+
+    def _remove_ssrc(self, *, user_id):
+        # voice_recv assumes a reader exists even when a speaker leaves during idle.
+        if self._reader:
+            return super()._remove_ssrc(user_id=user_id)
+        ssrc = self._id_to_ssrc.pop(user_id, None)
+        if ssrc is not None:
+            self._ssrc_to_id.pop(ssrc, None)
+
     def create_connection_state(self):
         return DaveState(self, hook=hook)
 
@@ -126,15 +136,19 @@ async def wait_for_dave(vc, stopped):
     logging.getLogger(__name__).info("DAVE ready after %.2fs", time.monotonic() - start)
 
 
-async def capture(channel, speakers, stopped, *, ready=None, on_captured=None, seconds=None):
-    if seconds is None:
-        seconds = SECONDS
+def prepare_receiver():
     if not discord.opus.is_loaded() and os.getenv("OPUS_PATH"):
         discord.opus.load_opus(os.path.join(os.environ["OPUS_PATH"], "libopus.so"))
     discord.opus.Decoder()  # Fail before connecting if libopus is unavailable.
     if not voice_recv_dave.install():
         raise RuntimeError("DAVE receive support unavailable")
-    vc = await join_voice(channel, stopped)
+
+
+async def capture(channel, speakers, stopped, *, ready=None, on_captured=None, seconds=None, resident=None):
+    if seconds is None:
+        seconds = SECONDS
+    prepare_receiver()
+    vc = resident if resident is not None else await join_voice(channel, stopped)
     if vc is None:
         return {}
     try:
@@ -174,4 +188,5 @@ async def capture(channel, speakers, stopped, *, ready=None, on_captured=None, s
             await on_captured(vc, tracks)
         return tracks
     finally:
-        await vc.disconnect(force=True)
+        if resident is None:
+            await vc.disconnect(force=True)
