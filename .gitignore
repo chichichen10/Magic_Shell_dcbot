@@ -1,4 +1,11 @@
 log/
+.venv/
+.voice-settings/
+.env
+..env.un~
+.env.*
+..env.sw*
+.env~
 __pycache__/
 .cache
 .breakpoint

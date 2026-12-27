@@ -44,6 +44,11 @@ class VoiceEventHandler:
             return
 
         await self._remove_empty_temporary_channels(member.guild)
+        vc = member.guild.voice_client
+        target = after.channel or before.channel
+        if getattr(vc, "resident_id", None) and target != vc.channel:
+            # Don't synthesize names for greetings we cannot play.
+            return
         if after.channel is not None and before.channel != after.channel:
             await self._handle_join(member, after.channel)
         elif member.id == self.settings.vip_id and after.channel is None:
@@ -144,7 +149,8 @@ class VoiceEventHandler:
         bye.export(output_file, format="mp3")
 
 
-def register_voice_events(client, handler: VoiceEventHandler) -> None:
+def register_voice_events(client, handler: VoiceEventHandler, listen) -> None:
     @client.event
     async def on_voice_state_update(member, before, after):
+        await listen.voice_changed(member, before, after)
         await handler.handle(member, before, after)

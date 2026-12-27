@@ -1,17 +1,25 @@
 import logging
 import datetime
 import os
+from pathlib import Path
 from pytz import timezone
+
+from api_usage import correct_legacy_cost_logs
+
+
+# Correct historical entries before opening append-mode log handlers.
+correct_legacy_cost_logs(Path("log"))
 
 
 class logger:
     def __init__(self, name: str = "bot"):
         self.logger = logging.getLogger(name)
         self.name = name
-        token_file_handler = logging.FileHandler("log/token.log", mode="a")
-        self.token_logger = logging.getLogger("OPEN_AI_TOKEN")
-        self.token_logger.handlers.clear()
-        self.token_logger.addHandler(token_file_handler)
+        self.token_logger = logging.getLogger("api_usage")
+        if not self.token_logger.handlers:
+            handler = logging.FileHandler("log/token.log", mode="a", encoding="utf-8")
+            handler.setFormatter(logging.Formatter(self.FORMAT, self.datefmt))
+            self.token_logger.addHandler(handler)
 
     tz = datetime.timezone(datetime.timedelta(hours=+8))
 
